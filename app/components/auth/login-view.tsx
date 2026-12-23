@@ -120,9 +120,19 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
           </div>
 
           <div>
-            <label htmlFor="denova-login-password" className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Contraseña
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="denova-login-password" className="block text-xs font-semibold text-slate-300">
+                Contraseña
+              </label>
+              <a
+                href="https://denovapharmaceutical.es/wp-login.php?action=lostpassword"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-medium text-[#38BDF8] hover:text-cyan-300 hover:underline transition-colors"
+              >
+                Restablecer contraseña
+              </a>
+            </div>
             <div className="relative flex items-center">
               <Lock className="absolute left-3.5 h-4 w-4 text-slate-400 pointer-events-none" />
               <input

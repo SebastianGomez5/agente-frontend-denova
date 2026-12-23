@@ -16,13 +16,10 @@ import {
   Check,
   Copy,
   X,
-  ChevronDown,
   FileText,
   RefreshCw,
   Headphones,
   Package,
-  Calendar,
-  Activity,
   Droplet,
   Square,
   UploadCloud,
@@ -239,7 +236,6 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
   const [activeSettingsTab, setActiveSettingsTab] = useState<'visual' | 'profile' | 'system'>('visual')
   const [showVoiceOrb, setShowVoiceOrb] = useState(false)
   const [showUrlModal, setShowUrlModal] = useState(false)
-  const [showSkillDropdown, setShowSkillDropdown] = useState(false)
   const [showDocModal, setShowDocModal] = useState(false)
 
   // --- Perfil y Preferencias Sincronizadas ---
@@ -428,39 +424,6 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
     applyUserAndPreferences(user, preferences)
     Toast.notify({ type: 'success', message: `Bienvenido/a, ${user.name || user.username}.` })
   }
-
-  // --- Habilidades Operativas ---
-  const skills = [
-    {
-      id: 'protocols',
-      name: 'Generador de Protocolos y Fichas',
-      desc: 'Protocolos de cabina, consentimiento y pautas domiciliarias',
-      icon: Activity,
-      badge: 'Cabina / Clínica',
-    },
-    {
-      id: 'vademecum',
-      name: 'Vademécum & Activos Denova',
-      desc: 'Formulación, pH, combinaciones de ampollas e indicaciones',
-      icon: Droplet,
-      badge: 'Fórmulas',
-    },
-    {
-      id: 'orders',
-      name: 'Gestor de Pedidos y Stock B2B',
-      desc: 'Consulta de stock clínico, reposición y pedidos en tienda',
-      icon: Package,
-      badge: 'WooCommerce',
-    },
-    {
-      id: 'crm_agenda',
-      name: 'Historial Estético & Citas',
-      desc: 'Seguimiento de sesiones, fotos antes/después y agenda',
-      icon: Calendar,
-      badge: 'Fluent Hub',
-    },
-  ]
-  const [selectedSkill, setSelectedSkill] = useState(skills[0])
 
   const documentTemplates = [
     {
@@ -1644,12 +1607,8 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
         <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 md:px-12 py-4 sm:py-6 space-y-4 sm:space-y-6 select-text">
           {chatList.map((msg, index) => {
             const isUser = !msg.isAnswer
-            const isLastMessage = index === chatList.length - 1
             const isSpeaking = isSpeakingMessageId === msg.id
             const cleanAnswerContent = !isUser ? removeDuplicateResponse(msg.content || '') : msg.content
-            const activeTool = !isUser && isResponding && isLastMessage
-              ? (msg.agent_thoughts || []).slice().reverse().find(t => Boolean(t.tool))?.tool
-              : undefined
             const fontSizeClass = visualSettings.fontSize === 'sm' ? 'text-xs' : visualSettings.fontSize === 'lg' ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
 
             const msgImages = (msg.message_files || [])
@@ -1668,16 +1627,6 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
                 )}
 
                 <div className="flex flex-col space-y-2 max-w-[88%] sm:max-w-[80%]">
-
-                  {/* Indicador limpio y breve solo mientras el agente está trabajando (sin exponer razonamiento interno) */}
-                  {!isUser && isResponding && isLastMessage && !cleanAnswerContent && (
-                    <div className={`text-[11px] font-medium px-3 py-1.5 rounded-xl border inline-flex items-center gap-2 self-start select-none ${
-                      darkMode ? 'bg-slate-900/90 border-slate-800 text-slate-300' : 'bg-blue-50/70 border-blue-100 text-[#0052B4]'
-                    }`}>
-                      <Loader2 className={`h-3.5 w-3.5 ${currentTheme.accentClass} animate-spin shrink-0`} />
-                      <span>{activeTool ? 'Consultando datos conectados...' : 'Amyet está analizando tu consulta...'}</span>
-                    </div>
-                  )}
 
                   <div className={`relative px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl ${fontSizeClass} leading-relaxed select-text ${
                     isUser
@@ -1938,53 +1887,6 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
                   >
                     {isRecordingAudio ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                   </button>
-
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setShowSkillDropdown(!showSkillDropdown)}
-                      className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-medium transition-all border max-w-[170px] sm:max-w-xs cursor-pointer ${
-                        darkMode
-                          ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-300 border-slate-700'
-                          : 'bg-slate-50 hover:bg-blue-50 text-slate-800 border-slate-200'
-                      }`}
-                    >
-                      <selectedSkill.icon className={`h-3.5 w-3.5 ${currentTheme.accentClass} shrink-0`} />
-                      <span className="font-semibold truncate text-[11px] sm:text-xs">{selectedSkill.name}</span>
-                      <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
-                    </button>
-
-                    {showSkillDropdown && (
-                      <div className={`absolute bottom-full mb-2 left-0 w-[calc(100vw-2.5rem)] sm:w-80 max-w-xs sm:max-w-sm rounded-2xl border p-2 shadow-2xl z-50 ${
-                        darkMode ? 'bg-[#0A101D] border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
-                      }`}>
-                        <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                          Especialidad / Rol en Cabina
-                        </div>
-                        {skills.map(s => (
-                          <button
-                            type="button"
-                            key={s.id}
-                            onClick={() => {
-                              setSelectedSkill(s)
-                              setShowSkillDropdown(false)
-                            }}
-                            className={`w-full flex items-start gap-2.5 p-2 rounded-xl text-left transition-colors cursor-pointer ${
-                              selectedSkill.id === s.id
-                                ? darkMode ? 'bg-blue-950/80 text-white' : `${currentTheme.lightBg} font-semibold`
-                                : darkMode ? 'hover:bg-slate-900' : 'hover:bg-slate-50'
-                            }`}
-                          >
-                            <s.icon className={`h-4 w-4 mt-0.5 ${currentTheme.accentClass} shrink-0`} />
-                            <div className="flex flex-col">
-                              <span className="text-xs font-semibold">{s.name}</span>
-                              <span className="text-[10px] text-slate-500">{s.desc}</span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
                 </div>
 
                 {isResponding
