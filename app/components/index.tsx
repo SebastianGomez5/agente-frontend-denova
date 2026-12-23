@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import {
   Mic,
   MicOff,
@@ -17,7 +17,6 @@ import {
   Copy,
   X,
   ChevronDown,
-  Radio,
   FileText,
   Sliders,
   RefreshCw,
@@ -36,6 +35,11 @@ import {
   SlidersHorizontal,
   RotateCcw,
   CheckCircle2,
+  LogOut,
+  Pencil,
+  Loader2,
+  Download,
+  ShieldCheck,
 } from 'lucide-react'
 import produce, { setAutoFreeze } from 'immer'
 import { useGetState } from 'ahooks'
@@ -46,6 +50,7 @@ import {
   fetchChatList,
   fetchConversations,
   generationConversationName,
+  renameConversation,
   sendChatMessage,
   delConversation,
 } from '@/service'
@@ -53,19 +58,176 @@ import { upload } from '@/service/base'
 import type { ChatItem, ConversationItem, VisionFile } from '@/types/app'
 import { TransferMethod } from '@/types/app'
 import { APP_ID, APP_INFO } from '@/config'
+import type { AccentColorId, AuthenticatedUser, BubbleStyleId, FontSizeId, UserPreferences } from '@/config/auth'
+import { DEFAULT_USER_PREFERENCES, getRoleDisplayName } from '@/config/auth'
 import { Markdown } from '@/app/components/base/markdown'
+import ImageGallery from '@/app/components/base/image-gallery'
+import LoginView from '@/app/components/auth/login-view'
+import VoiceModal from '@/app/components/voice/voice-modal'
+import { cleanTextForSpeech, compressAvatarToDataUrl, removeDuplicateResponse } from '@/utils/voice'
 
 export interface IMainProps {
   params?: any
 }
 
-export default function AmyetChatApp({ params }: IMainProps = {}) {
+interface AttachedFileItem {
+  localId: string
+  id?: string
+  name: string
+  size?: number
+  type: 'image' | 'document' | 'audio' | 'video' | 'url'
+  file?: File
+  url?: string
+  previewUrl?: string
+  uploading?: boolean
+  error?: boolean
+}
+
+const COLOR_THEMES: Record<AccentColorId, {
+  id: AccentColorId
+  name: string
+  color: string
+  accentClass: string
+  bgClass: string
+  bgHoverClass: string
+  borderClass: string
+  gradientClass: string
+  ringClass: string
+  lightBg: string
+  shadowClass: string
+}> = {
+  blue: {
+    id: 'blue',
+    name: 'Azul Denova',
+    color: '#0062D2',
+    accentClass: 'text-[#0062D2] dark:text-[#38BDF8]',
+    bgClass: 'bg-[#0062D2]',
+    bgHoverClass: 'hover:bg-[#0052B4]',
+    borderClass: 'border-[#0062D2]',
+    gradientClass: 'from-[#0062D2] to-[#00B4D8]',
+    ringClass: 'ring-[#0062D2]',
+    lightBg: 'bg-blue-50 dark:bg-blue-950/40 text-[#0062D2] dark:text-[#38BDF8]',
+    shadowClass: 'shadow-[#0062D2]/25',
+  },
+  emerald: {
+    id: 'emerald',
+    name: 'Esmeralda Spa',
+    color: '#059669',
+    accentClass: 'text-[#059669] dark:text-[#34D399]',
+    bgClass: 'bg-[#059669]',
+    bgHoverClass: 'hover:bg-[#047857]',
+    borderClass: 'border-[#059669]',
+    gradientClass: 'from-[#059669] to-[#10B981]',
+    ringClass: 'ring-[#059669]',
+    lightBg: 'bg-emerald-50 dark:bg-emerald-950/40 text-[#059669] dark:text-[#34D399]',
+    shadowClass: 'shadow-emerald-600/25',
+  },
+  cyan: {
+    id: 'cyan',
+    name: 'Cyan Clínico',
+    color: '#0891B2',
+    accentClass: 'text-[#0891B2] dark:text-[#22D3EE]',
+    bgClass: 'bg-[#0891B2]',
+    bgHoverClass: 'hover:bg-[#0E7490]',
+    borderClass: 'border-[#0891B2]',
+    gradientClass: 'from-[#0891B2] to-[#06B6D4]',
+    ringClass: 'ring-[#0891B2]',
+    lightBg: 'bg-cyan-50 dark:bg-cyan-950/40 text-[#0891B2] dark:text-[#22D3EE]',
+    shadowClass: 'shadow-cyan-600/25',
+  },
+  purple: {
+    id: 'purple',
+    name: 'Violeta Estético',
+    color: '#7C3AED',
+    accentClass: 'text-[#7C3AED] dark:text-[#C084FC]',
+    bgClass: 'bg-[#7C3AED]',
+    bgHoverClass: 'hover:bg-[#6D28D9]',
+    borderClass: 'border-[#7C3AED]',
+    gradientClass: 'from-[#7C3AED] to-[#A855F7]',
+    ringClass: 'ring-[#7C3AED]',
+    lightBg: 'bg-purple-50 dark:bg-purple-950/40 text-[#7C3AED] dark:text-[#C084FC]',
+    shadowClass: 'shadow-purple-600/25',
+  },
+  rose: {
+    id: 'rose',
+    name: 'Rosa Glow',
+    color: '#E11D48',
+    accentClass: 'text-[#E11D48] dark:text-[#FB7185]',
+    bgClass: 'bg-[#E11D48]',
+    bgHoverClass: 'hover:bg-[#BE123C]',
+    borderClass: 'border-[#E11D48]',
+    gradientClass: 'from-[#E11D48] to-[#FB7185]',
+    ringClass: 'ring-[#E11D48]',
+    lightBg: 'bg-rose-50 dark:bg-rose-950/40 text-[#E11D48] dark:text-[#FB7185]',
+    shadowClass: 'shadow-rose-600/25',
+  },
+  amber: {
+    id: 'amber',
+    name: 'Oro Champagne',
+    color: '#D97706',
+    accentClass: 'text-[#D97706] dark:text-[#FBBF24]',
+    bgClass: 'bg-[#D97706]',
+    bgHoverClass: 'hover:bg-[#B45309]',
+    borderClass: 'border-[#D97706]',
+    gradientClass: 'from-[#D97706] to-[#F59E0B]',
+    ringClass: 'ring-[#D97706]',
+    lightBg: 'bg-amber-50 dark:bg-amber-950/40 text-[#D97706] dark:text-[#FBBF24]',
+    shadowClass: 'shadow-amber-600/25',
+  },
+}
+
+const PRESET_AVATARS = [
+  { id: 'default', name: 'Original', src: '/images/user-avatar.png' },
+  { id: 'doctor_f', name: 'Especialista', src: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=150&auto=format&fit=crop&q=80' },
+  { id: 'doctor_m', name: 'Dermatólogo', src: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=150&auto=format&fit=crop&q=80' },
+  { id: 'aesthetic', name: 'Cosmiatría', src: 'https://images.unsplash.com/photo-1594824813580-b749be9d4a45?w=150&auto=format&fit=crop&q=80' },
+  { id: 'denova', name: 'Denova', src: '/images/denova-logo.png' },
+]
+
+function formatFileSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) { return '' }
+  if (bytes < 1024) { return `${bytes} B` }
+  if (bytes < 1024 * 1024) { return `${(bytes / 1024).toFixed(1)} KB` }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatMessageTime(createdAt?: number): string {
+  if (!createdAt) {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+  const date = new Date(createdAt > 1e11 ? createdAt : createdAt * 1000)
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function getFileType(fileName: string, mimeType = ''): 'image' | 'document' | 'audio' | 'video' {
+  const ext = (fileName.split('.').pop() || '').toUpperCase()
+  const imageExts = ['JPG', 'JPEG', 'PNG', 'GIF', 'WEBP', 'SVG']
+  const docExts = ['TXT', 'MD', 'MDX', 'MARKDOWN', 'PDF', 'HTML', 'XLSX', 'XLS', 'DOC', 'DOCX', 'CSV', 'EML', 'MSG', 'PPTX', 'PPT', 'XML', 'EPUB', 'JSON']
+  const audioExts = ['MP3', 'M4A', 'WAV', 'AMR', 'MPGA', 'OGG']
+  const videoExts = ['MP4', 'MOV', 'MPEG', 'WEBM']
+
+  if (imageExts.includes(ext) || mimeType.startsWith('image/')) { return 'image' }
+  if (docExts.includes(ext) || mimeType.includes('pdf') || mimeType.includes('text') || mimeType.includes('officedocument') || mimeType.includes('msword') || mimeType.includes('spreadsheet')) { return 'document' }
+  if (audioExts.includes(ext) || mimeType.startsWith('audio/')) { return 'audio' }
+  if (videoExts.includes(ext) || mimeType.startsWith('video/')) { return 'video' }
+  return 'document'
+}
+
+export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
+  // --- Autenticación WordPress ---
+  const [currentUser, setCurrentUser] = useState<AuthenticatedUser | null>(null)
+  const [authChecking, setAuthChecking] = useState(true)
+  const [savingPreferences, setSavingPreferences] = useState(false)
+
   // --- Estados de Tema y UI ---
   const [darkMode, setDarkMode] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
 
-  // Adaptar apertura de sidebar según tamaño de pantalla inicial
+  // --- Renombrado Inline de Conversaciones ---
+  const [editingConvId, setEditingConvId] = useState<string | null>(null)
+  const [editingConvName, setEditingConvName] = useState('')
+
   useEffect(() => {
     if (typeof window !== 'undefined' && window.innerWidth >= 768) {
       setSidebarOpen(true)
@@ -80,158 +242,194 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
   const [showSkillDropdown, setShowSkillDropdown] = useState(false)
   const [showDocModal, setShowDocModal] = useState(false)
 
-  // --- Perfil de Usuario y Personalización ---
+  // --- Perfil y Preferencias Sincronizadas ---
   const [userProfile, setUserProfile] = useState({
-    name: 'Dra. Valentina Gómez',
-    role: 'Especialista en Cosmiatría',
+    name: 'Equipo Denova',
+    role: 'Profesional Verificado',
     avatar: '/images/user-avatar.png',
   })
 
-  const [visualSettings, setVisualSettings] = useState({
-    accentColor: 'blue' as 'blue' | 'emerald' | 'purple' | 'rose' | 'amber',
-    fontSize: 'base' as 'sm' | 'base' | 'lg',
-    bubbleStyle: 'modern' as 'modern' | 'glass' | 'minimal',
+  const [visualSettings, setVisualSettings] = useState<{
+    accentColor: AccentColorId
+    fontSize: FontSizeId
+    bubbleStyle: BubbleStyleId
+    sendOnEnter: boolean
+  }>({
+    accentColor: 'blue',
+    fontSize: 'base',
+    bubbleStyle: 'modern',
+    sendOnEnter: true,
   })
 
-  // --- Paletas de Colores de Acento ---
-  const COLOR_THEMES = {
-    blue: {
-      id: 'blue',
-      name: 'Azul Denova',
-      color: '#0062D2',
-      accentClass: 'text-[#0062D2] dark:text-[#38BDF8]',
-      bgClass: 'bg-[#0062D2]',
-      bgHoverClass: 'hover:bg-[#0052B4]',
-      borderClass: 'border-[#0062D2]',
-      gradientClass: 'from-[#0062D2] to-[#00B4D8]',
-      ringClass: 'ring-[#0062D2]',
-      lightBg: 'bg-blue-50 dark:bg-blue-950/40 text-[#0062D2] dark:text-[#38BDF8]',
-      shadowClass: 'shadow-[#0062D2]/25',
-    },
-    emerald: {
-      id: 'emerald',
-      name: 'Esmeralda Spa',
-      color: '#059669',
-      accentClass: 'text-[#059669] dark:text-[#34D399]',
-      bgClass: 'bg-[#059669]',
-      bgHoverClass: 'hover:bg-[#047857]',
-      borderClass: 'border-[#059669]',
-      gradientClass: 'from-[#059669] to-[#10B981]',
-      ringClass: 'ring-[#059669]',
-      lightBg: 'bg-emerald-50 dark:bg-emerald-950/40 text-[#059669] dark:text-[#34D399]',
-      shadowClass: 'shadow-emerald-600/25',
-    },
-    purple: {
-      id: 'purple',
-      name: 'Violeta Estético',
-      color: '#7C3AED',
-      accentClass: 'text-[#7C3AED] dark:text-[#C084FC]',
-      bgClass: 'bg-[#7C3AED]',
-      bgHoverClass: 'hover:bg-[#6D28D9]',
-      borderClass: 'border-[#7C3AED]',
-      gradientClass: 'from-[#7C3AED] to-[#A855F7]',
-      ringClass: 'ring-[#7C3AED]',
-      lightBg: 'bg-purple-50 dark:bg-purple-950/40 text-[#7C3AED] dark:text-[#C084FC]',
-      shadowClass: 'shadow-purple-600/25',
-    },
-    rose: {
-      id: 'rose',
-      name: 'Rosa Glow',
-      color: '#E11D48',
-      accentClass: 'text-[#E11D48] dark:text-[#FB7185]',
-      bgClass: 'bg-[#E11D48]',
-      bgHoverClass: 'hover:bg-[#BE123C]',
-      borderClass: 'border-[#E11D48]',
-      gradientClass: 'from-[#E11D48] to-[#FB7185]',
-      ringClass: 'ring-[#E11D48]',
-      lightBg: 'bg-rose-50 dark:bg-rose-950/40 text-[#E11D48] dark:text-[#FB7185]',
-      shadowClass: 'shadow-rose-600/25',
-    },
-    amber: {
-      id: 'amber',
-      name: 'Oro Champagne',
-      color: '#D97706',
-      accentClass: 'text-[#D97706] dark:text-[#FBBF24]',
-      bgClass: 'bg-[#D97706]',
-      bgHoverClass: 'hover:bg-[#B45309]',
-      borderClass: 'border-[#D97706]',
-      gradientClass: 'from-[#D97706] to-[#F59E0B]',
-      ringClass: 'ring-[#D97706]',
-      lightBg: 'bg-amber-50 dark:bg-amber-950/40 text-[#D97706] dark:text-[#FBBF24]',
-      shadowClass: 'shadow-amber-600/25',
-    },
-  }
+  const [config, setConfig] = useState({
+    clinicName: 'Denova Pharmaceutical',
+    speechRate: 1.0,
+  })
 
   const currentTheme = COLOR_THEMES[visualSettings.accentColor] || COLOR_THEMES.blue
 
-  const PRESET_AVATARS = [
-    { id: 'default', name: 'Original', src: '/images/user-avatar.png' },
-    { id: 'doctor_f', name: 'Especialista', src: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=150&auto=format&fit=crop&q=80' },
-    { id: 'doctor_m', name: 'Dermatólogo', src: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=150&auto=format&fit=crop&q=80' },
-    { id: 'aesthetic', name: 'Cosmiatría', src: 'https://images.unsplash.com/photo-1594824813580-b749be9d4a45?w=150&auto=format&fit=crop&q=80' },
-    { id: 'denova', name: 'Denova', src: '/images/denova-logo.png' },
-  ]
-
-  // Cargar personalizaciones guardadas en localStorage
-  useEffect(() => {
+  // --- Aplicar preferencias combinadas (WordPress + localStorage) ---
+  const applyUserAndPreferences = useCallback((user: AuthenticatedUser, serverPrefs?: Partial<UserPreferences> | null) => {
+    let localPrefs: Partial<UserPreferences> = {}
     if (typeof window !== 'undefined') {
       try {
-        const savedProfile = localStorage.getItem('denova_user_profile')
-        if (savedProfile) { setUserProfile(JSON.parse(savedProfile)) }
-        const savedVisuals = localStorage.getItem('denova_visual_settings')
-        if (savedVisuals) { setVisualSettings(JSON.parse(savedVisuals)) }
-        const savedConfig = localStorage.getItem('denova_config')
-        if (savedConfig) { setConfig(JSON.parse(savedConfig)) }
-      } catch (e) {
-        console.error('Error cargando preferencias de localStorage', e)
+        const cached = localStorage.getItem(`denova_prefs_wp_${user.id}`)
+        if (cached) {
+          localPrefs = JSON.parse(cached)
+        }
+      }
+      catch {
+        // ignore
+      }
+    }
+
+    const merged: UserPreferences = {
+      ...DEFAULT_USER_PREFERENCES,
+      ...localPrefs,
+      ...(serverPrefs && Object.keys(serverPrefs).length > 0 ? serverPrefs : {}),
+    }
+
+    setDarkMode(Boolean(merged.darkMode))
+    setVisualSettings({
+      accentColor: (COLOR_THEMES[merged.accentColor] ? merged.accentColor : 'blue'),
+      fontSize: merged.fontSize || 'base',
+      bubbleStyle: merged.bubbleStyle || 'modern',
+      sendOnEnter: merged.sendOnEnter !== undefined ? Boolean(merged.sendOnEnter) : true,
+    })
+    setConfig({
+      clinicName: merged.clinicName || 'Denova Pharmaceutical',
+      speechRate: typeof merged.speechRate === 'number' ? merged.speechRate : 1.0,
+    })
+    setUserProfile({
+      name: merged.userName || user.name || user.username,
+      role: merged.userRole || getRoleDisplayName(user.role),
+      avatar: merged.userAvatar || user.avatar || '/images/user-avatar.png',
+    })
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`denova_prefs_wp_${user.id}`, JSON.stringify(merged))
+      }
+      catch {
+        // ignore
       }
     }
   }, [])
 
-  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        Toast.notify({ type: 'warning', message: 'La imagen debe ser menor a 2MB' })
-        return
+  // --- Guardar preferencias en localStorage + WordPress user_meta ---
+  const persistPreferencesToServer = useCallback(async (override?: Partial<UserPreferences>, showToast = true) => {
+    if (!currentUser) { return }
+
+    const payload: UserPreferences = {
+      accentColor: override?.accentColor ?? visualSettings.accentColor,
+      darkMode: override?.darkMode ?? darkMode,
+      fontSize: override?.fontSize ?? visualSettings.fontSize,
+      bubbleStyle: override?.bubbleStyle ?? visualSettings.bubbleStyle,
+      sendOnEnter: override?.sendOnEnter ?? visualSettings.sendOnEnter,
+      speechRate: override?.speechRate ?? config.speechRate,
+      clinicName: override?.clinicName ?? config.clinicName,
+      userName: override?.userName ?? userProfile.name,
+      userRole: override?.userRole ?? userProfile.role,
+      userAvatar: override?.userAvatar ?? userProfile.avatar,
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`denova_prefs_wp_${currentUser.id}`, JSON.stringify(payload))
       }
-      const reader = new FileReader()
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          const updated = { ...userProfile, avatar: reader.result }
-          setUserProfile(updated)
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('denova_user_profile', JSON.stringify(updated))
-          }
-          Toast.notify({ type: 'success', message: 'Foto de perfil actualizada con éxito.' })
+      catch {
+        // ignore
+      }
+    }
+
+    setSavingPreferences(true)
+    try {
+      const res = await fetch('/api/auth/preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ preferences: payload }),
+      })
+
+      if (showToast) {
+        if (res.ok) {
+          Toast.notify({ type: 'success', message: 'Personalización guardada y sincronizada en tu cuenta.' })
+        }
+        else {
+          Toast.notify({ type: 'warning', message: 'Guardado localmente (no se pudo sincronizar con WordPress).' })
         }
       }
-      reader.readAsDataURL(file)
     }
-  }
+    catch {
+      if (showToast) {
+        Toast.notify({ type: 'warning', message: 'Guardado localmente (sin conexión con WordPress).' })
+      }
+    }
+    finally {
+      setSavingPreferences(false)
+    }
+  }, [currentUser, visualSettings, darkMode, config, userProfile])
 
-  const handleSavePreferences = () => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('denova_user_profile', JSON.stringify(userProfile))
-      localStorage.setItem('denova_visual_settings', JSON.stringify(visualSettings))
-      localStorage.setItem('denova_config', JSON.stringify(config))
-    }
-    Toast.notify({ type: 'success', message: 'Personalización y perfil guardados.' })
+  const handleSavePreferences = async () => {
+    await persistPreferencesToServer(undefined, true)
     setShowSettings(false)
   }
 
-  // --- Estados de Configuración ---
-  const [config, setConfig] = useState({
-    apiEndpoint: 'https://api.denovapharmaceutical.es/v1',
-    clinicName: 'Clínica Estética Avanzada',
-    activeModel: 'Amyet Clinical Intelligence v3.2',
-    speechRate: 1.0,
-    mcpWooCommerce: true,
-    mcpCRM: true,
-    mcpVademecum: true,
-  })
+  const handleToggleDarkMode = () => {
+    const next = !darkMode
+    setDarkMode(next)
+    if (currentUser) {
+      persistPreferencesToServer({ darkMode: next }, false)
+    }
+  }
 
-  // --- Habilidades Operativas para Profesionales de la Belleza ---
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) { return }
+
+    if (file.size > 10 * 1024 * 1024) {
+      Toast.notify({ type: 'warning', message: 'La imagen debe ser menor a 10 MB.' })
+      return
+    }
+
+    try {
+      const compressedDataUrl = await compressAvatarToDataUrl(file, 256, 0.82)
+      setUserProfile(prev => ({ ...prev, avatar: compressedDataUrl }))
+      Toast.notify({ type: 'success', message: 'Foto lista. Pulsa "Guardar y Aplicar" para sincronizarla.' })
+    }
+    catch {
+      Toast.notify({ type: 'error', message: 'No se pudo procesar la imagen seleccionada.' })
+    }
+  }
+
+  // --- Verificar sesión activa al cargar ---
+  useEffect(() => {
+    ;(async () => {
+      try {
+        const res = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+        const data = await res.json().catch(() => null)
+        if (res.ok && data?.authenticated && data?.user) {
+          setCurrentUser(data.user)
+          applyUserAndPreferences(data.user, data.preferences)
+        }
+      }
+      catch {
+        // stay logged out
+      }
+      finally {
+        setAuthChecking(false)
+      }
+    })()
+  }, [applyUserAndPreferences])
+
+  const handleLoginSuccess = (user: AuthenticatedUser, preferences?: Partial<UserPreferences>) => {
+    setCurrentUser(user)
+    applyUserAndPreferences(user, preferences)
+    Toast.notify({ type: 'success', message: `Bienvenido/a, ${user.name || user.username}.` })
+  }
+
+  // --- Habilidades Operativas ---
   const skills = [
     {
       id: 'protocols',
@@ -264,7 +462,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
   ]
   const [selectedSkill, setSelectedSkill] = useState(skills[0])
 
-  // --- 3 Opciones del Generador de Documentos ---
   const documentTemplates = [
     {
       id: 'doc_protocol',
@@ -294,40 +491,97 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
     conversationList,
     setConversationList,
     currConversationId,
-    getCurrConversationId,
     setCurrConversationId,
     isNewConversation,
     currConversationInfo,
-    setExistConversationInfo,
-    setNewConversationInfo,
     resetNewConversationInputs,
   } = useConversation()
 
   const [chatList, setChatList, getChatList] = useGetState<ChatItem[]>([])
   const [isResponding, setIsResponding] = useState(false)
   const [inited, setInited] = useState(false)
-  const [appUnavailable, setAppUnavailable] = useState(false)
   const [openingStatement, setOpeningStatement] = useState('')
   const [suggestedQuestions, setSuggestedQuestions] = useState<string[]>([])
-  const [conversationIdChangeBecauseOfNew, setConversationIdChangeBecauseOfNew, getConversationIdChangeBecauseOfNew] = useGetState(false)
+  const [conversationIdChangeBecauseOfNew, setConversationIdChangeBecauseOfNew] = useGetState(false)
 
   // --- Estados de Entrada y Voz ---
   const [inputText, setInputText] = useState('')
-  const [attachedFiles, setAttachedFiles] = useState<{ id?: string, name: string, type: string, file?: File, url?: string, uploading?: boolean }[]>([])
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFileItem[]>([])
   const [isRecordingAudio, setIsRecordingAudio] = useState(false)
   const [isSpeakingMessageId, setIsSpeakingMessageId] = useState<string | null>(null)
   const [urlInput, setUrlInput] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
-
   const [isDragging, setIsDragging] = useState(false)
-  const dragCounterRef = useRef(0)
 
+  const dragCounterRef = useRef(0)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<any>(null)
+  const dictationBaseRef = useRef('')
+  const ttsResumeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
 
-  // Handlers para Arrastrar y Soltar archivos (Drag & Drop)
+  const createNewChat = useCallback((customOpening?: string, customQuestions?: string[]) => {
+    setCurrConversationId('-1', APP_ID, false)
+    setConversationIdChangeBecauseOfNew(true)
+    resetNewConversationInputs()
+    const welcomeText = customOpening || openingStatement || '✨ **Bienvenido/a a Amyet IA**, tu asistente dermocosmético de **Denova Pharmaceutical**.\n\n¿En qué protocolo, diagnóstico o formulación trabajamos hoy?'
+    setChatList([
+      {
+        id: 'welcome',
+        content: welcomeText,
+        isAnswer: true,
+        created_at: Math.floor(Date.now() / 1000),
+        suggestedQuestions: customQuestions || suggestedQuestions,
+      },
+    ])
+  }, [openingStatement, suggestedQuestions, setCurrConversationId, setConversationIdChangeBecauseOfNew, resetNewConversationInputs, setChatList])
+
+  const stopSpeaking = useCallback(() => {
+    if (ttsResumeIntervalRef.current) {
+      clearInterval(ttsResumeIntervalRef.current)
+      ttsResumeIntervalRef.current = null
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel()
+      }
+      catch {
+        // ignore
+      }
+    }
+    setIsSpeakingMessageId(null)
+  }, [])
+
+  const handleLogout = async () => {
+    stopSpeaking()
+    if (isRecordingAudio && recognitionRef.current) {
+      try { recognitionRef.current.stop() }
+      catch { /* ignore */ }
+      setIsRecordingAudio(false)
+    }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+    }
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
+    }
+    catch {
+      // ignore
+    }
+    setCurrentUser(null)
+    setInited(false)
+    setConversationList([])
+    setChatList([])
+    setCurrConversationId('-1', APP_ID, false)
+    setAttachedFiles([])
+    setInputText('')
+    Toast.notify({ type: 'info', message: 'Has cerrado sesión correctamente.' })
+  }
+
+  // --- Drag & Drop y Pegar (Ctrl+V) ---
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault()
     e.stopPropagation()
@@ -362,23 +616,25 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
       const droppedFiles = Array.from(e.dataTransfer.files)
       droppedFiles.forEach(handleFileUpload)
       e.dataTransfer.clearData()
-      Toast.notify({ type: 'success', message: `${droppedFiles.length} archivo(s) añadido(s) a la consulta.` })
     }
   }
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
+      const pastedFiles = Array.from(e.clipboardData.files)
+      pastedFiles.forEach(handleFileUpload)
+    }
   }
 
   useEffect(() => {
-    scrollToBottom()
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [chatList, isResponding])
 
   useEffect(() => {
     if (APP_INFO?.title) {
-      document.title = `${APP_INFO.title} - Amyet IA Denova`
+      document.title = APP_INFO.title
     }
-  }, [APP_INFO?.title])
+  }, [])
 
   useEffect(() => {
     setAutoFreeze(false)
@@ -387,66 +643,82 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
     }
   }, [])
 
-  // Iniciar tema oscuro / claro sincronizado en el documento
   useEffect(() => {
     if (darkMode) {
       document.documentElement.classList.add('dark')
-    } else {
+    }
+    else {
       document.documentElement.classList.remove('dark')
     }
   }, [darkMode])
 
-  // --- Inicialización de Dify API ---
+  // --- Inicialización de Dify una vez autenticado con WordPress ---
   useEffect(() => {
+    if (!currentUser) { return }
+
+    let cancelled = false
+    setInited(false)
+
     ;(async () => {
       try {
         const [appParams, conversationsRes]: any = await Promise.all([
-          fetchAppParams(),
-          fetchConversations(),
+          fetchAppParams().catch(() => ({})),
+          fetchConversations().catch(() => ({ data: [] })),
         ])
+
+        if (cancelled) { return }
 
         const { opening_statement = '', suggested_questions: appSuggested = [] } = appParams || {}
         setOpeningStatement(opening_statement)
-        setSuggestedQuestions(appSuggested)
+        setSuggestedQuestions(Array.isArray(appSuggested) ? appSuggested : [])
 
-        const conversations = conversationsRes?.data || []
-        setConversationList(conversations as ConversationItem[])
+        const conversations: ConversationItem[] = Array.isArray(conversationsRes?.data)
+          ? conversationsRes.data
+          : []
+        setConversationList(conversations)
 
         if (conversations.length > 0) {
-          const firstConv = conversations[0]
-          setCurrConversationId(firstConv.id, APP_ID, false)
-        } else {
-          createNewChat(opening_statement, appSuggested)
+          setConversationIdChangeBecauseOfNew(false)
+          setCurrConversationId(conversations[0].id, APP_ID, false)
+        }
+        else {
+          createNewChat(
+            opening_statement || '✨ **Bienvenido/a a Amyet IA**, tu asistente dermocosmético de **Denova Pharmaceutical**.\n\n¿En qué protocolo, diagnóstico o formulación trabajamos hoy?',
+            Array.isArray(appSuggested) && appSuggested.length > 0
+              ? appSuggested
+              : [
+                '¿Cuál es la combinación de ampollas para luminosidad y redensificación?',
+                'Revisa si tenemos stock de Hidrofilter en el almacén de España.',
+                'Genera un protocolo de cabina con Bio-Glutathione y EGF.',
+              ],
+          )
         }
 
         setInited(true)
-      } catch (e: any) {
+      }
+      catch (e) {
+        if (cancelled) { return }
         console.error('Error initializing Dify app:', e)
-        // Fallback default welcome
-        createNewChat(
-          '✨ **Bienvenido/a a Amyet IA**, tu asistente dermocosmético de **Denova Pharmaceutical**.\n\n¿En qué protocolo, diagnóstico o formulación para cabina trabajamos hoy?',
-          [
-            '¿Cuál es la combinación de ampollas para luminosidad y redensificación?',
-            'Revisa si tenemos stock de Hidrofilter en el almacén de España.',
-            'Genera un protocolo de cabina con Bio-Glutathione y EGF.',
-          ],
-        )
+        createNewChat()
         setInited(true)
       }
     })()
-  }, [])
 
-  // --- Cargar mensajes al cambiar de conversación ---
-  const handleConversationSwitch = () => {
-    if (!inited) { return }
+    return () => {
+      cancelled = true
+    }
+  }, [currentUser])
+
+  // --- Cargar historial completo al cambiar de conversación ---
+  useEffect(() => {
+    if (!inited || !currentUser) { return }
 
     if (!isNewConversation && !conversationIdChangeBecauseOfNew && !isResponding) {
       fetchChatList(currConversationId)
         .then((res: any) => {
-          const { data } = res
+          const data = Array.isArray(res?.data) ? res.data : []
           const newChatList: ChatItem[] = []
 
-          // Si hay opening statement
           if (openingStatement) {
             newChatList.push({
               id: 'opening-statement',
@@ -456,12 +728,32 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
             })
           }
 
+          let localSavedFiles: any[] = []
+          try {
+            if (typeof window !== 'undefined') {
+              const savedStr = localStorage.getItem(`denova_files_${currConversationId}`)
+              localSavedFiles = savedStr ? JSON.parse(savedStr) : []
+            }
+          }
+          catch {
+            // ignore
+          }
+
           data.forEach((item: any) => {
+            let userFiles: VisionFile[] = item.message_files?.filter((file: any) => file.belongs_to === 'user') || []
+            if (userFiles.length === 0 && localSavedFiles.length > 0) {
+              const matched = localSavedFiles.find((rec: any) => rec.query === (item.query || '').trim())
+              if (matched && Array.isArray(matched.files) && matched.files.length > 0) {
+                userFiles = matched.files
+              }
+            }
+
             newChatList.push({
               id: `question-${item.id}`,
               content: item.query,
               isAnswer: false,
-              message_files: item.message_files?.filter((file: any) => file.belongs_to === 'user') || [],
+              created_at: item.created_at,
+              message_files: userFiles,
             })
             newChatList.push({
               id: item.id,
@@ -469,76 +761,122 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               agent_thoughts: item.agent_thoughts,
               feedback: item.feedback,
               isAnswer: true,
+              created_at: item.created_at,
               message_files: item.message_files?.filter((file: any) => file.belongs_to === 'assistant') || [],
             })
           })
           setChatList(newChatList)
         })
         .catch((err) => {
-          console.warn('Could not fetch chat history, using local state:', err)
+          console.warn('Could not fetch chat history:', err)
         })
     }
-  }
+  }, [currConversationId, inited, currentUser])
 
-  useEffect(handleConversationSwitch, [currConversationId, inited])
-
-  // Speech Recognition (Dictado de voz en cabina)
+  // --- Dictado por Voz (STT) en el Input ---
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-      if (SpeechRecognition) {
-        const recognition = new SpeechRecognition()
-        recognition.continuous = true
-        recognition.interimResults = true
-        recognition.lang = 'es-ES'
+    if (typeof window === 'undefined') { return }
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRecognition) { return }
 
-        recognition.onresult = (event: any) => {
-          const transcript = Array.from(event.results)
-            .map((result: any) => result[0].transcript)
-            .join('')
-          setInputText(transcript)
-        }
+    const recognition = new SpeechRecognition()
+    recognition.continuous = true
+    recognition.interimResults = true
+    recognition.lang = 'es-ES'
 
-        recognition.onerror = () => setIsRecordingAudio(false)
-        recognition.onend = () => setIsRecordingAudio(false)
-        recognitionRef.current = recognition
+    recognition.onresult = (event: any) => {
+      let transcript = ''
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript
       }
+      const prefix = dictationBaseRef.current ? `${dictationBaseRef.current} ` : ''
+      setInputText(`${prefix}${transcript}`.trimStart())
+    }
+
+    recognition.onerror = () => setIsRecordingAudio(false)
+    recognition.onend = () => setIsRecordingAudio(false)
+    recognitionRef.current = recognition
+
+    return () => {
+      try { recognition.abort() }
+      catch { /* ignore */ }
     }
   }, [])
 
   const toggleSpeechRecognition = () => {
     if (!recognitionRef.current) {
-      Toast.notify({ type: 'warning', message: 'El navegador no soporta reconocimiento de voz nativo.' })
+      Toast.notify({ type: 'warning', message: 'Tu navegador no soporta dictado de voz nativo. Usa Chrome o Edge.' })
       return
     }
 
     if (isRecordingAudio) {
       recognitionRef.current.stop()
       setIsRecordingAudio(false)
-    } else {
-      setInputText('')
-      recognitionRef.current.start()
-      setIsRecordingAudio(true)
+    }
+    else {
+      dictationBaseRef.current = inputText.trim()
+      try {
+        recognitionRef.current.start()
+        setIsRecordingAudio(true)
+      }
+      catch {
+        setIsRecordingAudio(false)
+      }
     }
   }
 
+  // --- Texto a Voz (TTS) por mensaje ---
   const speakText = (text: string, messageId: string) => {
-    if (!('speechSynthesis' in window)) { return }
-
-    if (isSpeakingMessageId === messageId) {
-      window.speechSynthesis.cancel()
-      setIsSpeakingMessageId(null)
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      Toast.notify({ type: 'warning', message: 'Tu navegador no soporta lectura en voz alta.' })
       return
     }
 
-    window.speechSynthesis.cancel()
-    const cleanText = text.replace(/[#*`_]/g, '')
+    if (isSpeakingMessageId === messageId) {
+      stopSpeaking()
+      return
+    }
+
+    stopSpeaking()
+
+    const cleanText = cleanTextForSpeech(removeDuplicateResponse(text))
+    if (!cleanText) { return }
+
+    try {
+      window.speechSynthesis.resume()
+    }
+    catch {
+      // ignore
+    }
+
     const utterance = new SpeechSynthesisUtterance(cleanText)
     utterance.lang = 'es-ES'
-    utterance.rate = config.speechRate
+    utterance.rate = config.speechRate || 1.0
 
-    utterance.onend = () => setIsSpeakingMessageId(null)
-    utterance.onerror = () => setIsSpeakingMessageId(null)
+    const voices = window.speechSynthesis.getVoices()
+    const spanishVoices = voices.filter(v => v.lang.toLowerCase().startsWith('es'))
+    const preferredVoice = spanishVoices.find(v => /monica|paulina|sabina|lucia|elena|sofia|helena|laura|paloma|elvira/i.test(v.name)) || spanishVoices[0]
+    if (preferredVoice) {
+      utterance.voice = preferredVoice
+    }
+
+    ttsResumeIntervalRef.current = setInterval(() => {
+      if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+        window.speechSynthesis.pause()
+        window.speechSynthesis.resume()
+      }
+    }, 4500)
+
+    const onFinish = () => {
+      if (ttsResumeIntervalRef.current) {
+        clearInterval(ttsResumeIntervalRef.current)
+        ttsResumeIntervalRef.current = null
+      }
+      setIsSpeakingMessageId(null)
+    }
+
+    utterance.onend = onFinish
+    utterance.onerror = onFinish
 
     setIsSpeakingMessageId(messageId)
     window.speechSynthesis.speak(utterance)
@@ -550,64 +888,71 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
     setTimeout(() => setCopiedId(null), 2000)
   }
 
-  const createNewChat = (customOpening?: string, customQuestions?: string[]) => {
-    setCurrConversationId('-1', APP_ID, false)
-    resetNewConversationInputs()
-    const welcomeText = customOpening || openingStatement || '✨ **Bienvenido/a a Amyet IA**, tu asistente dermocosmético de **Denova Pharmaceutical**.\n\n¿En qué protocolo, diagnóstico o formulación para cabina trabajamos hoy?'
-    setChatList([
-      {
-        id: 'welcome',
-        content: welcomeText,
-        isAnswer: true,
-        suggestedQuestions: customQuestions || suggestedQuestions,
-      },
-    ])
-  }
-
   const handleDeleteConversation = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
     try {
       if (id !== '-1') {
         await delConversation(id)
       }
-      const updated = conversationList.filter(c => c.id !== id)
-      setConversationList(updated)
-      if (currConversationId === id) {
-        if (updated.length > 0) {
-          setCurrConversationId(updated[0].id, APP_ID, false)
-        } else {
-          createNewChat()
-        }
-      }
-      Toast.notify({ type: 'success', message: 'Consulta eliminada' })
-    } catch (err) {
-      // Remover localmente
-      setConversationList(conversationList.filter(c => c.id !== id))
-      if (currConversationId === id) { createNewChat() }
     }
+    catch (err) {
+      console.warn('Delete conversation warning:', err)
+    }
+
+    const updated = conversationList.filter(c => c.id !== id)
+    setConversationList(updated)
+    if (currConversationId === id) {
+      if (updated.length > 0) {
+        setConversationIdChangeBecauseOfNew(false)
+        setCurrConversationId(updated[0].id, APP_ID, false)
+      }
+      else {
+        createNewChat()
+      }
+    }
+    Toast.notify({ type: 'success', message: 'Consulta eliminada.' })
   }
 
-  const getFileType = (fileName: string, mimeType: string = '') => {
-    const ext = (fileName.split('.').pop() || '').toUpperCase()
-    const imageExts = ['JPG', 'JPEG', 'PNG', 'GIF', 'WEBP', 'SVG']
-    const docExts = ['TXT', 'MD', 'MDX', 'MARKDOWN', 'PDF', 'HTML', 'XLSX', 'XLS', 'DOC', 'DOCX', 'CSV', 'EML', 'MSG', 'PPTX', 'PPT', 'XML', 'EPUB']
-    const audioExts = ['MP3', 'M4A', 'WAV', 'AMR', 'MPGA']
-    const videoExts = ['MP4', 'MOV', 'MPEG', 'WEBM']
-
-    if (imageExts.includes(ext) || mimeType.startsWith('image/')) { return 'image' }
-    if (docExts.includes(ext) || mimeType.includes('pdf') || mimeType.includes('text') || mimeType.includes('officedocument') || mimeType.includes('msword')) { return 'document' }
-    if (audioExts.includes(ext) || mimeType.startsWith('audio/')) { return 'audio' }
-    if (videoExts.includes(ext) || mimeType.startsWith('video/')) { return 'video' }
-    return 'document'
+  const startEditingConversation = (e: React.MouseEvent, chat: ConversationItem) => {
+    e.stopPropagation()
+    setEditingConvId(chat.id)
+    setEditingConvName(chat.name || '')
   }
 
-  // --- Subir archivos a Dify ---
-  const handleFileUpload = async (file: File) => {
+  const saveEditingConversation = async (e?: React.MouseEvent | React.FormEvent) => {
+    e?.stopPropagation()
+    if (!editingConvId) { return }
+    const trimmed = editingConvName.trim()
+    const targetId = editingConvId
+    setEditingConvId(null)
+    setEditingConvName('')
+    if (!trimmed) { return }
+
+    setConversationList(prev => prev.map(c => c.id === targetId ? { ...c, name: trimmed } : c))
+    if (targetId !== '-1') {
+      try {
+        await renameConversation(targetId, trimmed)
+      }
+      catch {
+        // ignore
+      }
+    }
+    Toast.notify({ type: 'success', message: 'Consulta renombrada.' })
+  }
+
+  // --- Subir imágenes y documentos a Dify ---
+  const handleFileUpload = (file: File) => {
+    const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const detectedType = getFileType(file.name, file.type)
-    const tempFile = {
+    const previewUrl = detectedType === 'image' ? URL.createObjectURL(file) : undefined
+
+    const tempFile: AttachedFileItem = {
+      localId,
       name: file.name,
+      size: file.size,
       type: detectedType,
       file,
+      previewUrl,
       uploading: true,
     }
     setAttachedFiles(prev => [...prev, tempFile])
@@ -621,25 +966,41 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
       onprogress: () => {},
     })
       .then((res: any) => {
-        let parsedId = res?.id || res?.upload_file_id || res
-        if (typeof parsedId === 'string' && parsedId.startsWith('{')) {
-          try {
-            const parsed = JSON.parse(parsedId)
-            parsedId = parsed.id || parsedId
-          } catch (e) {}
+        const uploadedId = res?.id || res?.upload_file_id
+        if (!uploadedId) {
+          throw new Error('No se recibió el ID del archivo subido.')
         }
         setAttachedFiles(prev =>
-          prev.map(f => (f.name === file.name ? { ...f, id: parsedId, uploading: false } : f)),
+          prev.map(f => (f.localId === localId
+            ? {
+              ...f,
+              id: String(uploadedId),
+              url: res?.url || previewUrl || '',
+              uploading: false,
+              error: false,
+            }
+            : f)),
         )
       })
-      .catch((err) => {
-        console.error('Error uploading file:', err)
-        Toast.notify({ type: 'error', message: 'Error al subir archivo a Dify' })
-        setAttachedFiles(prev => prev.filter(f => f.name !== file.name))
+      .catch(() => {
+        Toast.notify({ type: 'error', message: `Error al subir "${file.name}" a Dify.` })
+        setAttachedFiles(prev =>
+          prev.map(f => (f.localId === localId ? { ...f, uploading: false, error: true } : f)),
+        )
       })
   }
 
-  // --- Detener consulta activa ---
+  const removeAttachedFile = (localId: string) => {
+    setAttachedFiles((prev) => {
+      const target = prev.find(f => f.localId === localId)
+      if (target?.previewUrl && target.previewUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(target.previewUrl) }
+        catch { /* ignore */ }
+      }
+      return prev.filter(f => f.localId !== localId)
+    })
+  }
+
   const handleStopResponding = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
@@ -648,82 +1009,159 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
     setIsResponding(false)
   }
 
-  // --- Enviar mensaje a Dify Agent ---
-  const handleSendMessage = async (customText?: string) => {
-    const textToSend = customText || inputText
-    if ((!textToSend.trim() && attachedFiles.length === 0) || isResponding) { return }
+  // --- Enviar mensaje a Dify Agent (compatible con texto, archivos y VoiceModal) ---
+  const handleSendMessage = async (
+    customText?: string,
+    voiceCallbacks?: {
+      onChunk?: (chunk: string) => void
+      onComplete?: (fullText: string) => void
+      onError?: (err: any) => void
+      onThought?: (status: string) => void
+    },
+  ) => {
+    const textToSend = customText !== undefined ? customText : inputText
+    const validFiles = attachedFiles.filter(f => !f.error)
 
-    if (attachedFiles.some(f => f.uploading)) {
-      Toast.notify({ type: 'warning', message: 'Por favor, espera a que el archivo termine de subirse.' })
+    if ((!textToSend.trim() && validFiles.length === 0) || isResponding) { return }
+
+    if (validFiles.some(f => f.uploading)) {
+      Toast.notify({ type: 'warning', message: 'Espera a que terminen de subirse los archivos.' })
       return
     }
 
-    const messageQuery = textToSend.trim()
-    setInputText('')
+    if (isRecordingAudio && recognitionRef.current) {
+      try { recognitionRef.current.stop() }
+      catch { /* ignore */ }
+      setIsRecordingAudio(false)
+    }
 
-    // Preparar archivos para Dify
-    const filesToSend: VisionFile[] = attachedFiles
-      .map((f) => {
+    const messageQuery = textToSend.trim() || 'Analiza los archivos adjuntos.'
+    if (customText === undefined) {
+      setInputText('')
+    }
+
+    const uiFiles: VisionFile[] = validFiles
+      .map((f): VisionFile | null => {
         if (f.type === 'url' && f.url) {
           return {
             type: 'document',
             transfer_method: TransferMethod.remote_url,
             url: f.url,
             upload_file_id: '',
+            name: f.name,
+            belongs_to: 'user',
           }
         }
         if (f.id) {
-          const detectedType = getFileType(f.name, f.file?.type || '')
           return {
-            type: detectedType as any,
+            type: f.type,
             transfer_method: TransferMethod.local_file,
-            url: '',
+            url: f.previewUrl || f.url || '',
             upload_file_id: f.id,
+            name: f.name,
+            size: f.size,
+            belongs_to: 'user',
           }
         }
         return null
       })
       .filter((f): f is VisionFile => !!f)
 
-    const currentFiles = [...attachedFiles]
+    const difyFilesPayload = uiFiles.map((f) => {
+      if (f.transfer_method === TransferMethod.local_file) {
+        return {
+          type: f.type,
+          transfer_method: TransferMethod.local_file,
+          upload_file_id: f.upload_file_id,
+        }
+      }
+      return {
+        type: f.type,
+        transfer_method: TransferMethod.remote_url,
+        url: f.url,
+      }
+    })
+
     setAttachedFiles([])
 
-    // Mensaje del usuario
+    const nowTs = Math.floor(Date.now() / 1000)
     const questionId = `question-${Date.now()}`
     const questionItem: ChatItem = {
       id: questionId,
       content: messageQuery,
       isAnswer: false,
-      message_files: filesToSend,
+      created_at: nowTs,
+      message_files: uiFiles,
     }
 
-    // Placeholder de respuesta del asistente
     const placeholderAnswerId = `answer-placeholder-${Date.now()}`
     const placeholderAnswerItem: ChatItem = {
       id: placeholderAnswerId,
       content: '',
       isAnswer: true,
+      created_at: nowTs,
     }
 
     setChatList([...getChatList(), questionItem, placeholderAnswerItem])
     setIsResponding(true)
 
+    if (!isNewConversation && currConversationId && currConversationId !== '-1') {
+      setConversationList((prev) => {
+        const idx = prev.findIndex(c => c.id === currConversationId)
+        if (idx > 0) {
+          const target = { ...prev[idx], updated_at: nowTs }
+          return [target, ...prev.filter((_, i) => i !== idx)]
+        }
+        return prev
+      })
+    }
+
+    if (uiFiles.length > 0 && typeof window !== 'undefined') {
+      try {
+        const fileRecord = {
+          query: messageQuery,
+          files: uiFiles.map(f => ({
+            type: f.type,
+            name: f.name || 'Archivo adjunto',
+            size: f.size,
+            url: f.url && !f.url.startsWith('blob:') ? f.url : '',
+            upload_file_id: f.upload_file_id,
+            transfer_method: f.transfer_method,
+            belongs_to: 'user',
+          })),
+        }
+        if (!isNewConversation && currConversationId && currConversationId !== '-1') {
+          const key = `denova_files_${currConversationId}`
+          const existing = JSON.parse(localStorage.getItem(key) || '[]')
+          existing.push(fileRecord)
+          localStorage.setItem(key, JSON.stringify(existing.slice(-30)))
+        }
+        else {
+          localStorage.setItem('denova_pending_files', JSON.stringify(fileRecord))
+        }
+      }
+      catch {
+        // ignore
+      }
+    }
+
     const responseItem: ChatItem = {
       id: `${Date.now()}`,
       content: '',
       agent_thoughts: [],
+      message_files: [],
       isAnswer: true,
+      created_at: nowTs,
     }
 
     let tempNewConversationId = ''
     let hasSetResponseId = false
-    const isAgentMode = false
 
     const sendData = {
       inputs: {},
       query: messageQuery,
       conversation_id: isNewConversation ? null : currConversationId,
-      files: filesToSend.length > 0 ? filesToSend : undefined,
+      files: difyFilesPayload.length > 0 ? difyFilesPayload : undefined,
     }
 
     sendChatMessage(sendData, {
@@ -732,6 +1170,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
       },
       onData: (chunk: string, isFirstMessage: boolean, { conversationId: newConvId, messageId }: any) => {
         responseItem.content += chunk
+        voiceCallbacks?.onChunk?.(chunk)
 
         if (messageId && !hasSetResponseId) {
           responseItem.id = messageId
@@ -755,17 +1194,33 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
           responseItem.id = thought.message_id
           hasSetResponseId = true
         }
+        if (thought.tool) {
+          voiceCallbacks?.onThought?.(`Usando herramienta ${thought.tool}...`)
+        }
         if (!responseItem.agent_thoughts || responseItem.agent_thoughts.length === 0) {
           responseItem.agent_thoughts = [thought]
-        } else {
+        }
+        else {
           const lastIdx = responseItem.agent_thoughts.length - 1
           if (responseItem.agent_thoughts[lastIdx].id === thought.id) {
             responseItem.agent_thoughts[lastIdx] = thought
-          } else {
+          }
+          else {
             responseItem.agent_thoughts.push(thought)
           }
         }
 
+        const newList = produce(
+          getChatList().filter(item => item.id !== responseItem.id && item.id !== placeholderAnswerId),
+          (draft) => {
+            if (!draft.find(item => item.id === questionId)) { draft.push(questionItem) }
+            draft.push({ ...responseItem })
+          },
+        )
+        setChatList(newList)
+      },
+      onFile: (file: VisionFile) => {
+        responseItem.message_files = [...(responseItem.message_files || []), { ...file, belongs_to: 'assistant' }]
         const newList = produce(
           getChatList().filter(item => item.id !== responseItem.id && item.id !== placeholderAnswerId),
           (draft) => {
@@ -791,25 +1246,43 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
       onCompleted: async (hasError?: boolean) => {
         setIsResponding(false)
         abortControllerRef.current = null
+
         if (!hasError && tempNewConversationId) {
+          if (typeof window !== 'undefined') {
+            try {
+              const pending = localStorage.getItem('denova_pending_files')
+              if (pending) {
+                localStorage.setItem(`denova_files_${tempNewConversationId}`, JSON.stringify([JSON.parse(pending)]))
+                localStorage.removeItem('denova_pending_files')
+              }
+            }
+            catch {
+              // ignore
+            }
+          }
+
           try {
             const { data: allConversations }: any = await fetchConversations()
-            if (allConversations && allConversations.length > 0) {
-              const nameRes: any = await generationConversationName(allConversations[0].id)
+            if (Array.isArray(allConversations) && allConversations.length > 0) {
+              const nameRes: any = await generationConversationName(tempNewConversationId).catch(() => null)
               const updated = produce(allConversations, (draft: any) => {
-                if (draft[0] && nameRes?.name) { draft[0].name = nameRes.name }
+                const idx = draft.findIndex((c: any) => c.id === tempNewConversationId)
+                if (idx > -1 && nameRes?.name) { draft[idx].name = nameRes.name }
               })
               setConversationList(updated as unknown as ConversationItem[])
             }
-          } catch (e) {
+          }
+          catch (e) {
             console.warn('Could not auto-generate title:', e)
           }
-          setCurrConversationId(tempNewConversationId, APP_ID, true)
+
+          setConversationIdChangeBecauseOfNew(true)
+          setCurrConversationId(tempNewConversationId, APP_ID, false)
         }
 
-        // Si el modo orbe o voz está activo, leer la respuesta en voz alta
-        if (showVoiceOrb && responseItem.content) {
-          speakText(responseItem.content, responseItem.id)
+        const finalText = responseItem.content || responseItem.agent_thoughts?.[responseItem.agent_thoughts.length - 1]?.thought || ''
+        if (!hasError) {
+          voiceCallbacks?.onComplete?.(finalText)
         }
       },
       onError: (err: any) => {
@@ -819,28 +1292,14 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
           const pIdx = draft.findIndex(item => item.id === placeholderAnswerId)
           if (pIdx > -1) { draft.splice(pIdx, 1) }
         }))
-        Toast.notify({ type: 'error', message: 'Error en la respuesta del agente' })
+        Toast.notify({ type: 'error', message: 'Error al obtener respuesta del agente.' })
+        voiceCallbacks?.onError?.(err)
       },
-      onFile: () => {},
       onMessageEnd: () => {},
       onWorkflowStarted: () => {},
       onNodeStarted: () => {},
       onNodeFinished: () => {},
       onWorkflowFinished: () => {},
-    }).catch((e) => {
-      setIsResponding(false)
-      abortControllerRef.current = null
-      // Fallback local simulación si el servidor de Dify está offline
-      setTimeout(() => {
-        const assistantMessage: ChatItem = {
-          id: (Date.now() + 1).toString(),
-          content: `He procesado tu consulta clínica:\n\n**"${messageQuery}"**\n\nTodos los protocolos y formulaciones recomendadas cumplen las normativas de seguridad cosmética europea y las pautas técnicas de Denova Pharmaceutical España. ¿Deseas exportar esta ficha en PDF o preparar una pauta para el paciente?`,
-          isAnswer: true,
-        }
-        setChatList(produce(getChatList().filter(i => i.id !== placeholderAnswerId), (draft) => {
-          draft.push(assistantMessage)
-        }))
-      }, 800)
     })
   }
 
@@ -855,14 +1314,31 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
     return found?.name || currConversationInfo?.name || 'Consulta Clínica Denova'
   }, [conversationList, currConversationId, isNewConversation, currConversationInfo])
 
+  // --- Pantalla de verificación de sesión ---
+  if (authChecking) {
+    return (
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#060B17] text-slate-200 gap-3">
+        <div className="h-14 w-14 rounded-2xl bg-white p-1.5 shadow-xl flex items-center justify-center">
+          <img src="/images/amyet-bot.png" alt="Amyet IA" className="h-full w-full object-contain" />
+        </div>
+        <div className="flex items-center gap-2 text-xs text-slate-400">
+          <Loader2 className="h-4 w-4 animate-spin text-[#38BDF8]" />
+          <span>Verificando sesión de WordPress...</span>
+        </div>
+      </div>
+    )
+  }
+
+  // --- Pantalla de Login con WordPress ---
+  if (!currentUser) {
+    return <LoginView onLoginSuccess={handleLoginSuccess} />
+  }
+
   return (
     <div className={`flex h-screen w-full select-text overflow-hidden font-sans transition-colors duration-300 relative ${
       darkMode ? 'dark bg-[#070C16] text-slate-100' : 'bg-[#F4F7FC] text-slate-900'
     }`}>
 
-      {/* ========================================================= */}
-      {/* TELÓN DE FONDO (BACKDROP) PARA MÓVIL                      */}
-      {/* ========================================================= */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden transition-opacity duration-300"
@@ -870,9 +1346,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
         />
       )}
 
-      {/* ========================================================= */}
-      {/* SIDEBAR: MENÚ CLÍNICO Y CONSULTAS ANTERIORES             */}
-      {/* ========================================================= */}
+      {/* SIDEBAR */}
       <aside className={`
         fixed md:relative inset-y-0 left-0 z-50 flex flex-col border-r transition-all duration-300 ease-in-out select-none
         ${sidebarOpen
@@ -883,23 +1357,20 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
         shadow-2xl md:shadow-none
       `}>
 
-        {/* Encabezado de Marca Denova & Amyet */}
         <div className="flex h-16 sm:h-20 items-center justify-between px-4 sm:px-5 border-b border-inherit">
           <div className="flex items-center gap-3 overflow-hidden">
-            {/* Logo Estilizado Denova / Amyet */}
             <div className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-2xl bg-white dark:bg-[#0B1325] border border-blue-200 dark:border-slate-700 shadow-md shadow-[#0062D2]/25 overflow-hidden p-0.5">
               <img src="/images/amyet-bot.png" alt="Amyet IA" className="h-full w-full object-contain" />
             </div>
             <div className="flex flex-col truncate">
               <div className="flex items-center gap-1.5">
-                <span className="text-sm font-bold tracking-tight text-[#0062D2] dark:text-[#38BDF8]">Amyet IA</span>
+                <span className={`text-sm font-bold tracking-tight ${currentTheme.accentClass}`}>Amyet IA</span>
                 <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-blue-100 dark:bg-blue-950 text-[#0052B4] dark:text-blue-300 font-semibold">PRO</span>
               </div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Denova Pharmaceutical</span>
             </div>
           </div>
 
-          {/* Botón Cerrar Sidebar en Móvil */}
           <button
             onClick={() => setSidebarOpen(false)}
             className="md:hidden p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
@@ -908,7 +1379,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
           </button>
         </div>
 
-        {/* Botón Nueva Consulta */}
         <div className="p-3 sm:p-3.5">
           <button
             onClick={() => {
@@ -917,18 +1387,13 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                 setSidebarOpen(false)
               }
             }}
-            className={`w-full flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-semibold tracking-wide transition-all shadow-sm ${
-              darkMode
-                ? 'bg-[#0062D2] hover:bg-[#0052B4] text-white shadow-blue-900/30'
-                : 'bg-[#0062D2] hover:bg-[#0052B4] text-white shadow-[#0062D2]/20'
-            }`}
+            className={`w-full flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-semibold tracking-wide transition-all shadow-sm cursor-pointer text-white ${currentTheme.bgClass} ${currentTheme.bgHoverClass} ${currentTheme.shadowClass}`}
           >
             <Plus className="h-4 w-4 shrink-0" />
             <span>Nueva Consulta Clínica</span>
           </button>
         </div>
 
-        {/* Buscador de Protocolos */}
         <div className="px-3 sm:px-3.5 pb-2">
           <div className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs border ${
             darkMode
@@ -940,13 +1405,13 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Buscar protocolos, clientes..."
+              placeholder="Buscar protocolos, chats..."
               className="w-full bg-transparent outline-none placeholder:text-inherit"
             />
           </div>
         </div>
 
-        {/* Lista de Historial */}
+        {/* Historial de conversaciones */}
         <div className="flex-1 overflow-y-auto px-2 space-y-1">
           {isNewConversation && (
             <div
@@ -957,7 +1422,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               }`}
             >
               <div className="flex items-center gap-2.5 truncate">
-                <div className="h-2 w-2 rounded-full shrink-0 bg-[#0062D2] dark:bg-[#38BDF8]"></div>
+                <div className={`h-2 w-2 rounded-full shrink-0 ${currentTheme.bgClass}`}></div>
                 <span className="truncate">Nueva consulta</span>
               </div>
             </div>
@@ -967,16 +1432,20 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
             .filter(c => (c.name || 'Consulta').toLowerCase().includes(searchQuery.toLowerCase()))
             .map((chat) => {
               const isActive = !isNewConversation && chat.id === currConversationId
+              const isEditing = editingConvId === chat.id
+
               return (
                 <div
                   key={chat.id}
                   onClick={() => {
+                    if (isEditing) { return }
+                    setConversationIdChangeBecauseOfNew(false)
                     setCurrConversationId(chat.id, APP_ID, false)
                     if (typeof window !== 'undefined' && window.innerWidth < 768) {
                       setSidebarOpen(false)
                     }
                   }}
-                  className={`group relative flex cursor-pointer items-center justify-between rounded-xl px-3.5 py-2.5 text-xs transition-all ${
+                  className={`group relative flex cursor-pointer items-center justify-between rounded-xl px-3.5 py-2.5 text-xs transition-all gap-2 ${
                     isActive
                       ? darkMode
                         ? 'bg-[#13203E] text-white font-medium border border-blue-900/50'
@@ -986,31 +1455,80 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 truncate">
-                    <div className={`h-2 w-2 rounded-full shrink-0 ${isActive ? 'bg-[#0062D2] dark:bg-[#38BDF8]' : 'bg-slate-400'}`}></div>
-                    <span className="truncate">{chat.name || 'Consulta clínica'}</span>
-                  </div>
+                  {isEditing
+                    ? (
+                      <div className="flex items-center gap-1 flex-1 min-w-0" onClick={e => e.stopPropagation()}>
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editingConvName}
+                          onChange={e => setEditingConvName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') { saveEditingConversation(e) }
+                            else if (e.key === 'Escape') { setEditingConvId(null) }
+                          }}
+                          className={`w-full text-xs px-2 py-1 rounded-md border outline-none ${
+                            darkMode ? 'bg-slate-900 border-slate-600 text-white' : 'bg-white border-slate-300 text-slate-900'
+                          }`}
+                        />
+                        <button onClick={saveEditingConversation} className="p-1 text-emerald-500 hover:opacity-80" title="Guardar">
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button onClick={() => setEditingConvId(null)} className="p-1 text-slate-400 hover:text-rose-500" title="Cancelar">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )
+                    : (
+                      <>
+                        <div className="flex items-center gap-2.5 truncate flex-1 min-w-0">
+                          <div className={`h-2 w-2 rounded-full shrink-0 ${isActive ? currentTheme.bgClass : 'bg-slate-400'}`}></div>
+                          <span
+                            className="truncate"
+                            onDoubleClick={e => startEditingConversation(e, chat)}
+                            title="Doble clic para renombrar"
+                          >
+                            {chat.name || 'Consulta clínica'}
+                          </span>
+                        </div>
 
-                  <button
-                    onClick={e => handleDeleteConversation(e, chat.id)}
-                    className="opacity-0 group-hover:opacity-100 p-1 hover:text-rose-500 transition-opacity"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                          <button
+                            onClick={e => startEditingConversation(e, chat)}
+                            className="p-1 hover:text-[#38BDF8] transition-colors"
+                            title="Renombrar chat"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={e => handleDeleteConversation(e, chat.id)}
+                            className="p-1 hover:text-rose-500 transition-colors"
+                            title="Eliminar chat"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
                 </div>
               )
             })}
         </div>
 
-        {/* Footer del Sidebar: Perfil de Cabina & Personalización */}
-        <div className={`p-3 sm:p-3.5 border-t border-inherit flex items-center justify-between ${
+        {/* Footer del Sidebar: Usuario WordPress + Personalización + Cerrar Sesión */}
+        <div className={`p-3 sm:p-3.5 border-t border-inherit flex items-center justify-between gap-2 ${
           darkMode ? 'bg-[#080E1C]' : 'bg-[#F8FAFC]'
         }`}>
-          <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+            title={`Conectado como @${currentUser.username} (${currentUser.email})`}
+          >
             <div className="relative shrink-0">
               <div className="h-9 w-9 rounded-xl bg-white dark:bg-slate-900 flex items-center justify-center border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm">
                 <img
-                  src={userProfile.avatar || '/images/user-avatar.png'}
+                  src={userProfile.avatar || currentUser.avatar || '/images/user-avatar.png'}
                   alt={userProfile.name}
                   className="h-full w-full object-cover"
                 />
@@ -1018,26 +1536,36 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"></span>
             </div>
             <div className="flex flex-col truncate">
-              <span className="text-xs font-semibold truncate">{userProfile.name || config.clinicName}</span>
-              <span className="text-[10px] text-slate-500 truncate">{userProfile.role || 'Profesional Verificado'}</span>
+              <span className="text-xs font-semibold truncate group-hover:underline">{userProfile.name}</span>
+              <span className="text-[10px] text-slate-500 truncate">{userProfile.role}</span>
             </div>
-          </div>
-
-          <button
-            onClick={() => setShowSettings(true)}
-            className={`p-2 rounded-xl transition-all shrink-0 ${
-              darkMode ? 'hover:bg-slate-800 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-600 hover:text-slate-900'
-            }`}
-            title="Personalización y Perfil"
-          >
-            <Palette className="h-4 w-4" />
           </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => setShowSettings(true)}
+              className={`p-2 rounded-xl transition-all cursor-pointer ${
+                darkMode ? 'hover:bg-slate-800 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-600 hover:text-slate-900'
+              }`}
+              title="Personalización y Perfil"
+            >
+              <Palette className="h-4 w-4" />
+            </button>
+
+            <button
+              onClick={handleLogout}
+              className={`p-2 rounded-xl transition-all cursor-pointer ${
+                darkMode ? 'hover:bg-rose-500/20 text-slate-400 hover:text-rose-400' : 'hover:bg-rose-50 text-slate-600 hover:text-rose-600'
+              }`}
+              title="Cerrar sesión"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </aside>
 
-      {/* ========================================================= */}
-      {/* CANVAS CENTRAL: ÁREA DE TRABAJO DERMOCOSMÉTICA            */}
-      {/* ========================================================= */}
+      {/* CANVAS CENTRAL */}
       <main
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
@@ -1045,10 +1573,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
         onDrop={handleDrop}
         className="flex flex-1 flex-col h-full min-w-0 relative overflow-hidden"
       >
-
-        {/* ========================================================= */}
-        {/* DROPZONE OVERLAY FLOTANTE (ARRASTRAR Y SOLTAR)            */}
-        {/* ========================================================= */}
         {isDragging && (
           <div className="absolute inset-0 z-50 flex items-center justify-center p-6 bg-[#0062D2]/10 backdrop-blur-md border-2 border-dashed border-[#0062D2] dark:border-[#38BDF8] rounded-3xl m-3 pointer-events-none transition-all">
             <div className="flex flex-col items-center justify-center p-8 text-center rounded-3xl bg-white/95 dark:bg-[#0B1325]/95 shadow-2xl border border-blue-200 dark:border-slate-700 max-w-md pointer-events-none">
@@ -1056,27 +1580,23 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                 <UploadCloud className="h-8 w-8" />
               </div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Suelta tus archivos aquí
+                Suelta tus imágenes o documentos aquí
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
-                Amyet IA analizará protocolos, documentos técnicos, imágenes clínicas o fichas de Denova automáticamente.
+                Amyet IA analizará protocolos, PDFs, Word, Excel, capturas o imágenes clínicas automáticamente.
               </p>
-              <div className="flex items-center gap-1.5 mt-3 text-[10px] font-mono text-[#0062D2] dark:text-[#38BDF8] bg-blue-50 dark:bg-blue-950/50 px-2.5 py-1 rounded-full border border-blue-200 dark:border-blue-900">
-                <FileText className="h-3 w-3" />
-                <span>PDF, Word, Excel, JPG, PNG soportados</span>
-              </div>
             </div>
           </div>
         )}
 
-        {/* Header Superior */}
+        {/* Header */}
         <header className={`flex h-14 sm:h-16 items-center justify-between px-3 sm:px-6 border-b z-10 backdrop-blur-md transition-colors select-none ${
           darkMode ? 'border-slate-800/80 bg-[#070C16]/85' : 'border-[#E1E8F5] bg-white/90'
         }`}>
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className={`p-2 rounded-xl border transition-colors shrink-0 ${
+              className={`p-2 rounded-xl border transition-colors shrink-0 cursor-pointer ${
                 darkMode ? 'border-slate-800 hover:bg-slate-800 text-slate-400' : 'border-slate-200 hover:bg-slate-100 text-slate-600'
               }`}
               title="Menú lateral"
@@ -1090,27 +1610,24 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               </h2>
               <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>Amyet</span>
+                <span className="hidden sm:inline">Amyet · @{currentUser.username}</span>
               </div>
             </div>
           </div>
 
-          {/* Acciones del Header */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {/* Botón Manos Libres en Cabina */}
             <button
               onClick={() => setShowVoiceOrb(true)}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold bg-gradient-to-r ${currentTheme.gradientClass} text-white hover:opacity-95 transition-all shadow-md ${currentTheme.shadowClass}`}
-              title="Modo Manos Libres"
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold bg-gradient-to-r ${currentTheme.gradientClass} text-white hover:opacity-95 transition-all shadow-md cursor-pointer ${currentTheme.shadowClass}`}
+              title="Modo Manos Libres (Voz bidireccional)"
             >
               <Headphones className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden md:inline">Modo Manos Libres</span>
             </button>
 
-            {/* Alternador Claro / Oscuro */}
             <button
-              onClick={() => setDarkMode(!darkMode)}
-              className={`p-2 rounded-xl border transition-colors ${
+              onClick={handleToggleDarkMode}
+              className={`p-2 rounded-xl border transition-colors cursor-pointer ${
                 darkMode ? 'border-slate-800 hover:bg-slate-800 text-amber-400' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
               }`}
               title={darkMode ? 'Modo Claro Clínico' : 'Modo Oscuro'}
@@ -1120,9 +1637,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
           </div>
         </header>
 
-        {/* ========================================================= */}
-        {/* FEED DE MENSAJES Y RESPUESTAS TÉCNICAS                    */}
-        {/* ========================================================= */}
+        {/* FEED DE MENSAJES */}
         <div className="flex-1 overflow-y-auto px-3 sm:px-6 md:px-12 py-4 sm:py-6 space-y-4 sm:space-y-6 select-text">
           {chatList.map((msg, index) => {
             const isUser = !msg.isAnswer
@@ -1130,10 +1645,15 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
             const lastThought = msg.agent_thoughts?.[msg.agent_thoughts.length - 1]?.thought
             const fontSizeClass = visualSettings.fontSize === 'sm' ? 'text-xs' : visualSettings.fontSize === 'lg' ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
 
+            const msgImages = (msg.message_files || [])
+              .filter(f => f.type === 'image' && f.url)
+              .map(f => f.url)
+            const msgDocs = (msg.message_files || [])
+              .filter(f => f.type !== 'image' || !f.url)
+
             return (
               <div key={msg.id || index} className={`flex gap-2.5 sm:gap-3.5 max-w-4xl mx-auto ${isUser ? 'justify-end' : 'justify-start'}`}>
 
-                {/* Avatar Asistente Amyet */}
                 {!isUser && (
                   <div className={`flex h-8 w-8 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl sm:rounded-2xl bg-white dark:bg-[#0F182B] border border-blue-200 dark:border-slate-700 shadow-md ${currentTheme.shadowClass} overflow-hidden p-0.5`}>
                     <img src="/images/amyet-bot.png" alt="Amyet Bot" className="h-full w-full object-contain" />
@@ -1142,7 +1662,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
 
                 <div className="flex flex-col space-y-2 max-w-[88%] sm:max-w-[80%]">
 
-                  {/* Pensamiento Agéntico */}
                   {lastThought && lastThought.trim() && lastThought.trim() !== msg.content?.trim() && (
                     <div className={`text-[11px] font-mono px-3 py-1.5 rounded-lg border flex items-center gap-2 select-text ${
                       darkMode ? 'bg-slate-900/90 border-slate-800 text-slate-400' : 'bg-blue-50/60 border-blue-100 text-[#0052B4]'
@@ -1152,7 +1671,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     </div>
                   )}
 
-                  {/* Burbuja de Mensaje */}
                   <div className={`relative px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl ${fontSizeClass} leading-relaxed select-text ${
                     isUser
                       ? visualSettings.bubbleStyle === 'glass'
@@ -1167,30 +1685,61 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                         : 'bg-white border border-[#E1E8F5] text-slate-800 rounded-tl-xs shadow-sm'
                   }`}>
 
+                    {msgImages.length > 0 && (
+                      <div className="mb-2.5">
+                        <ImageGallery srcs={msgImages} />
+                      </div>
+                    )}
+
+                    {msgDocs.length > 0 && (
+                      <div className="flex flex-wrap gap-2 mb-2.5 select-none">
+                        {msgDocs.map((file, fIdx) => {
+                          const displayName = file.name || (file.type === 'image' ? 'Imagen adjunta' : 'Documento adjunto')
+                          const downloadable = file.url && (file.url.startsWith('http') || file.url.startsWith('blob:'))
+                          return (
+                            <div
+                              key={fIdx}
+                              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs border ${
+                                isUser
+                                  ? 'bg-black/20 border-white/15 text-white'
+                                  : darkMode
+                                    ? 'bg-slate-800 border-slate-700 text-slate-200'
+                                    : 'bg-slate-100 border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <FileText className="h-3.5 w-3.5 shrink-0" />
+                              <div className="flex flex-col min-w-0">
+                                <span className="truncate max-w-[180px] font-medium text-[11px]">{displayName}</span>
+                                {file.size ? <span className="text-[9px] opacity-70">{formatFileSize(file.size)}</span> : null}
+                              </div>
+                              {downloadable && (
+                                <a
+                                  href={file.url}
+                                  download={displayName}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1 rounded hover:bg-white/20 transition-colors"
+                                  title="Abrir o descargar"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+
                     {isUser
                       ? (
-                        <>
-                          {msg.message_files && msg.message_files.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 mb-2 select-none">
-                              {msg.message_files.map((file, fIdx) => (
-                                <div key={fIdx} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/20 text-white text-xs font-mono">
-                                  <FileText className="h-3.5 w-3.5" />
-                                  <span className="truncate max-w-[180px]">
-                                    {file.type === 'document' ? 'Documento adjunto' : 'Archivo adjunto'}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          <div className="whitespace-pre-wrap font-normal select-text">
-                            {msg.content}
-                          </div>
-                        </>
+                        <div className="whitespace-pre-wrap font-normal select-text">
+                          {msg.content}
+                        </div>
                       )
                       : msg.content
                         ? (
                           <div className="select-text">
-                            <Markdown content={msg.content} />
+                            <Markdown content={removeDuplicateResponse(msg.content)} />
                           </div>
                         )
                         : (
@@ -1200,7 +1749,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                           </div>
                         )}
 
-                    {/* Preguntas sugeridas */}
                     {msg.suggestedQuestions && msg.suggestedQuestions.length > 0 && (
                       <div className="mt-3 pt-3 border-t border-inherit space-y-1.5 select-none">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Preguntas Frecuentes:</span>
@@ -1219,18 +1767,17 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     )}
                   </div>
 
-                  {/* Acciones del Mensaje */}
                   <div className={`flex items-center gap-2 text-[10px] px-1 select-none ${
                     darkMode ? 'text-slate-500' : 'text-slate-400'
                   } ${isUser ? 'justify-end' : 'justify-start'}`}>
-                    <span>{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span>{formatMessageTime(msg.created_at)}</span>
                     {!isUser && msg.content && (
                       <>
                         <span>•</span>
                         <button
                           onClick={() => speakText(msg.content, msg.id)}
-                          className={`hover:${currentTheme.accentClass} flex items-center gap-1 transition-colors cursor-pointer ${
-                            isSpeaking ? `${currentTheme.accentClass} font-bold` : ''
+                          className={`flex items-center gap-1 transition-colors cursor-pointer ${
+                            isSpeaking ? `${currentTheme.accentClass} font-bold` : 'hover:text-blue-500'
                           }`}
                         >
                           {isSpeaking ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
@@ -1249,11 +1796,10 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                   </div>
                 </div>
 
-                {/* Avatar del Usuario / Doctor */}
                 {isUser && (
                   <div className="flex h-8 w-8 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-md overflow-hidden p-0.5">
                     <img
-                      src={userProfile.avatar || '/images/user-avatar.png'}
+                      src={userProfile.avatar || currentUser.avatar || '/images/user-avatar.png'}
                       alt={userProfile.name}
                       className="h-full w-full object-cover rounded-lg sm:rounded-xl"
                     />
@@ -1266,9 +1812,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* ========================================================= */}
-        {/* CENTRO DE MANDO: INPUT DOCK CON BRANDING DENOVA           */}
-        {/* ========================================================= */}
+        {/* INPUT DOCK */}
         <div className="p-2 sm:p-4 md:px-12 md:pb-6 z-10">
           <div className={`relative max-w-4xl mx-auto rounded-2xl border shadow-xl backdrop-blur-xl transition-all ${
             darkMode
@@ -1276,97 +1820,110 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               : 'bg-white/95 border-[#D8E3F5] focus-within:border-[#0062D2] shadow-blue-900/5'
           }`}>
 
-            {/* Chips de Archivos Adjuntos */}
             {attachedFiles.length > 0 && (
               <div className="flex flex-wrap gap-2 px-3 sm:px-4 pt-2.5 sm:pt-3">
-                {attachedFiles.map((file, index) => (
+                {attachedFiles.map((file) => (
                   <div
-                    key={index}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono border ${
-                      darkMode ? 'bg-slate-800 border-slate-700 text-slate-200' : 'bg-blue-50 border-blue-200 text-[#0052B4]'
+                    key={file.localId}
+                    className={`flex items-center gap-2 pl-2 pr-1.5 py-1.5 rounded-xl text-xs border ${
+                      file.error
+                        ? 'bg-rose-500/10 border-rose-500/40 text-rose-400'
+                        : darkMode
+                          ? 'bg-slate-800 border-slate-700 text-slate-200'
+                          : 'bg-blue-50 border-blue-200 text-[#0052B4]'
                     }`}
                   >
-                    {file.uploading
+                    {file.type === 'image' && file.previewUrl
                       ? (
-                        <RefreshCw className="h-3 w-3 animate-spin text-[#0062D2]" />
+                        <img src={file.previewUrl} alt={file.name} className="h-7 w-7 rounded-md object-cover shrink-0" />
                       )
                       : file.type === 'url'
-                        ? (
-                          <Globe className="h-3 w-3 text-cyan-500" />
-                        )
-                        : (
-                          <FileText className="h-3 w-3 text-[#0062D2]" />
-                        )}
-                    <span className="max-w-[120px] sm:max-w-[150px] truncate">{file.name}</span>
+                        ? <Globe className="h-4 w-4 text-cyan-500 shrink-0" />
+                        : <FileText className="h-4 w-4 text-[#0062D2] shrink-0" />}
+
+                    <div className="flex flex-col min-w-0">
+                      <span className="max-w-[130px] sm:max-w-[170px] truncate font-medium">{file.name}</span>
+                      {file.size ? <span className="text-[9px] opacity-70">{formatFileSize(file.size)}</span> : null}
+                    </div>
+
+                    {file.uploading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0062D2] shrink-0" />}
+
                     <button
-                      onClick={() => setAttachedFiles(attachedFiles.filter((_, i) => i !== index))}
-                      className="hover:text-rose-500"
+                      type="button"
+                      onClick={() => removeAttachedFile(file.localId)}
+                      className="p-0.5 hover:text-rose-500 cursor-pointer"
+                      title="Quitar archivo"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Input de Texto y Controles */}
             <form onSubmit={(e) => { e.preventDefault(); handleSendMessage() }} className="p-2.5 sm:p-3">
               <textarea
                 ref={textareaRef}
                 value={inputText}
                 onChange={e => setInputText(e.target.value)}
+                onPaste={handlePaste}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (visualSettings.sendOnEnter) {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      handleSendMessage()
+                    }
+                  }
+                  else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                     e.preventDefault()
                     handleSendMessage()
                   }
                 }}
                 rows={2}
-                placeholder={isRecordingAudio ? 'Dictando a Amyet IA... (habla con normalidad)' : 'Escribe una consulta sobre formulación, protocolos o pedidos Denova...'}
+                placeholder={isRecordingAudio ? 'Dictando a Amyet IA... (habla con normalidad)' : 'Escribe una consulta, pega una imagen (Ctrl+V) o adjunta documentos...'}
                 className="w-full resize-none bg-transparent px-1 py-1 text-xs sm:text-sm outline-none placeholder:text-slate-400 font-normal leading-relaxed min-h-[44px]"
               />
 
               <div className="flex items-center justify-between pt-2 border-t border-inherit">
                 <div className="flex items-center gap-1.5 min-w-0">
-
-                  {/* Adjuntar Ficha o Imagen */}
                   <label className={`cursor-pointer p-2 rounded-xl transition-colors ${
                     darkMode ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-blue-50 text-slate-600'
-                  }`} title="Adjuntar archivo o imagen">
+                  }`} title="Adjuntar imagen o documento">
                     <Paperclip className="h-4 w-4" />
                     <input
+                      ref={fileInputRef}
                       type="file"
                       multiple
+                      accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.ppt,.pptx,.json,.xml,.html"
                       className="hidden"
                       onChange={(e) => {
                         const files = Array.from(e.target.files || [])
                         files.forEach(handleFileUpload)
+                        if (fileInputRef.current) { fileInputRef.current.value = '' }
                       }}
                     />
                   </label>
 
-                  {/* Dictado por Voz (Manos Libres) */}
                   <button
                     type="button"
                     onClick={toggleSpeechRecognition}
-                    className={`p-2 rounded-xl transition-all ${
+                    className={`p-2 rounded-xl transition-all cursor-pointer ${
                       isRecordingAudio
                         ? 'bg-rose-500 text-white animate-pulse shadow-md shadow-rose-500/30'
                         : darkMode
                           ? 'hover:bg-slate-800 text-slate-400'
                           : 'hover:bg-blue-50 text-slate-600'
                     }`}
-                    title={isRecordingAudio ? 'Detener dictado' : 'Dictar por voz'}
+                    title={isRecordingAudio ? 'Detener dictado' : 'Dictar por voz (STT)'}
                   >
                     {isRecordingAudio ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                   </button>
 
-                  {/* Selector de Generador de Protocolos y Fichas */}
                   <div className="relative">
                     <button
                       type="button"
                       onClick={() => setShowSkillDropdown(!showSkillDropdown)}
-                      className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-medium transition-all border max-w-[170px] sm:max-w-xs ${
+                      className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-medium transition-all border max-w-[170px] sm:max-w-xs cursor-pointer ${
                         darkMode
                           ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-300 border-slate-700'
                           : 'bg-slate-50 hover:bg-blue-50 text-slate-800 border-slate-200'
@@ -1377,7 +1934,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                       <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
                     </button>
 
-                    {/* Dropdown de Habilidades */}
                     {showSkillDropdown && (
                       <div className={`absolute bottom-full mb-2 left-0 w-[calc(100vw-2.5rem)] sm:w-80 max-w-xs sm:max-w-sm rounded-2xl border p-2 shadow-2xl z-50 ${
                         darkMode ? 'bg-[#0A101D] border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
@@ -1393,7 +1949,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                               setSelectedSkill(s)
                               setShowSkillDropdown(false)
                             }}
-                            className={`w-full flex items-start gap-2.5 p-2 rounded-xl text-left transition-colors ${
+                            className={`w-full flex items-start gap-2.5 p-2 rounded-xl text-left transition-colors cursor-pointer ${
                               selectedSkill.id === s.id
                                 ? darkMode ? 'bg-blue-950/80 text-white' : `${currentTheme.lightBg} font-semibold`
                                 : darkMode ? 'hover:bg-slate-900' : 'hover:bg-slate-50'
@@ -1409,10 +1965,8 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                       </div>
                     )}
                   </div>
-
                 </div>
 
-                {/* Botón Enviar / Detener con solo Iconos */}
                 {isResponding
                   ? (
                     <button
@@ -1427,9 +1981,9 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                   : (
                     <button
                       type="submit"
-                      disabled={(!inputText.trim() && attachedFiles.length === 0) || attachedFiles.some(f => f.uploading)}
+                      disabled={(!inputText.trim() && attachedFiles.filter(f => !f.error).length === 0) || attachedFiles.some(f => f.uploading)}
                       className={`flex items-center justify-center h-9 w-9 rounded-xl transition-all shadow-md shrink-0 ${
-                        (inputText.trim() || attachedFiles.length > 0) && !attachedFiles.some(f => f.uploading)
+                        (inputText.trim() || attachedFiles.filter(f => !f.error).length > 0) && !attachedFiles.some(f => f.uploading)
                           ? `${currentTheme.bgClass} ${currentTheme.bgHoverClass} text-white ${currentTheme.shadowClass} cursor-pointer`
                           : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                       }`}
@@ -1444,9 +1998,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
         </div>
       </main>
 
-      {/* ========================================================= */}
-      {/* MODAL: 3 OPCIONES DEL GENERADOR DE DOCUMENTOS             */}
-      {/* ========================================================= */}
+      {/* MODAL DOCUMENTOS */}
       {showDocModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4">
           <div className={`relative w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl sm:rounded-3xl p-4 sm:p-6 border shadow-2xl ${
@@ -1461,11 +2013,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-
-            <p className="text-xs text-slate-500 mt-2">
-              Selecciona el tipo de documento estructurado que deseas que Amyet IA elabore automáticamente:
-            </p>
-
             <div className="mt-4 space-y-3">
               {documentTemplates.map(tpl => (
                 <div
@@ -1491,90 +2038,16 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* MODAL: MODO MANOS LIBRES EN CABINA (ORBE AZUL DENOVA)     */}
-      {/* ========================================================= */}
-      {showVoiceOrb && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xl p-3 sm:p-4">
-          <div className={`relative w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl sm:rounded-3xl p-5 sm:p-8 text-center border shadow-2xl ${
-            darkMode ? 'bg-[#080F1E] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-          }`}>
-            <button
-              onClick={() => {
-                setShowVoiceOrb(false)
-                if (isRecordingAudio) { toggleSpeechRecognition() }
-              }}
-              className="absolute top-4 right-4 sm:top-5 sm:right-5 p-2 rounded-full hover:bg-slate-800 text-slate-400"
-            >
-              <X className="h-5 w-5" />
-            </button>
+      {/* MODAL VOZ BIDIRECCIONAL */}
+      <VoiceModal
+        isOpen={showVoiceOrb}
+        onClose={() => setShowVoiceOrb(false)}
+        speechRate={config.speechRate}
+        darkMode={darkMode}
+        onSendVoiceMessage={(msg, callbacks) => handleSendMessage(msg, callbacks)}
+      />
 
-            <div className="space-y-4 sm:space-y-6">
-              <div>
-                <span className="text-[10px] font-mono uppercase tracking-widest text-[#00B4D8] font-bold">
-                  Audio Bidireccional Activo
-                </span>
-                <h3 className="text-base sm:text-lg font-bold mt-1">Asistente de Cabina en Tiempo Real</h3>
-                <p className="text-xs text-slate-400">Consulta protocolos mientras atiendes a tu paciente sin tocar la pantalla</p>
-              </div>
-
-              {/* Orbe Azul Cobalto y Cian */}
-              <div className="py-4 sm:py-6 flex justify-center items-center">
-                <div className="relative flex items-center justify-center">
-                  <div className="absolute h-32 w-32 sm:h-36 sm:w-36 rounded-full bg-[#0062D2]/20 animate-ping"></div>
-                  <div className="absolute h-24 w-24 sm:h-28 sm:w-28 rounded-full bg-[#00B4D8]/30 animate-pulse"></div>
-                  <button
-                    onClick={toggleSpeechRecognition}
-                    className="h-16 w-16 sm:h-20 sm:w-20 rounded-full bg-gradient-to-tr from-[#0052B4] via-[#0062D2] to-[#00B4D8] flex items-center justify-center shadow-lg shadow-[#0062D2]/50 cursor-pointer"
-                  >
-                    <Radio className="h-7 w-7 sm:h-8 sm:w-8 text-white animate-bounce" />
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-xs font-medium text-slate-400 italic">
-                {isRecordingAudio
-                  ? 'Amyet está escuchando... Di tu consulta ahora.'
-                  : '"Toca el orbe para hablar... Pregunta por formulaciones o incompatibilidades."'}
-              </p>
-
-              {inputText && (
-                <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-left">
-                  <span className="text-[10px] text-slate-400 block mb-1">Has dicho:</span>
-                  <span>{inputText}</span>
-                  <div className="mt-2 flex justify-end">
-                    <button
-                      onClick={() => {
-                        setShowVoiceOrb(false)
-                        handleSendMessage()
-                      }}
-                      className="px-3 py-1 bg-[#0062D2] text-white rounded-lg text-xs font-semibold"
-                    >
-                      Enviar al Agente
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex justify-center pt-2">
-                <button
-                  onClick={() => {
-                    setShowVoiceOrb(false)
-                    if (isRecordingAudio) { toggleSpeechRecognition() }
-                  }}
-                  className="px-5 sm:px-6 py-2 sm:py-2.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-600/30"
-                >
-                  Finalizar Sesión de Cabina
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* MODAL: INGESTA DE ENLACE WEB / FICHA ONLINE               */}
-      {/* ========================================================= */}
+      {/* MODAL URL */}
       {showUrlModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4">
           <div className={`w-full max-w-md rounded-2xl p-4 sm:p-6 border shadow-2xl ${
@@ -1583,7 +2056,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
             <h3 className="text-xs font-bold flex items-center gap-2 text-[#0062D2]">
               <Globe className="h-4 w-4" /> Analizar Ficha Técnica o Artículo Web
             </h3>
-
             <input
               type="url"
               value={urlInput}
@@ -1593,7 +2065,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                 darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
               }`}
             />
-
             <div className="flex justify-end gap-2 mt-4">
               <button onClick={() => setShowUrlModal(false)} className="px-3 py-1.5 text-xs text-slate-400">
                 Cancelar
@@ -1601,7 +2072,12 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               <button
                 onClick={() => {
                   if (urlInput.trim()) {
-                    setAttachedFiles([...attachedFiles, { name: urlInput, type: 'url' }])
+                    setAttachedFiles(prev => [...prev, {
+                      localId: `url-${Date.now()}`,
+                      name: urlInput.trim(),
+                      url: urlInput.trim(),
+                      type: 'url',
+                    }])
                     setUrlInput('')
                     setShowUrlModal(false)
                   }
@@ -1615,16 +2091,12 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* MODAL: CENTRO DE PERSONALIZACIÓN, PERFIL Y APARIENCIA     */}
-      {/* ========================================================= */}
+      {/* MODAL PERSONALIZACIÓN, PERFIL Y VOZ (SINCRONIZADO CON WORDPRESS) */}
       {showSettings && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-3 sm:p-4">
           <div className={`relative w-full max-w-xl max-h-[92vh] flex flex-col rounded-2xl sm:rounded-3xl border shadow-2xl overflow-hidden ${
             darkMode ? 'bg-[#0A101E] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
           }`}>
-
-            {/* Cabecera del Modal */}
             <div className="flex items-center justify-between p-4 sm:px-6 sm:py-4 border-b border-inherit shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className={`p-2 rounded-xl ${currentTheme.lightBg}`}>
@@ -1632,23 +2104,22 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                 </div>
                 <div>
                   <h3 className="text-sm sm:text-base font-bold">Personalización & Perfil</h3>
-                  <p className="text-[11px] text-slate-400">Personaliza tu foto de perfil y el aspecto visual de la web</p>
+                  <p className="text-[11px] text-slate-400">Tus colores, voz y foto se sincronizan con tu cuenta de WordPress</p>
                 </div>
               </div>
               <button
                 onClick={() => setShowSettings(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            {/* Selector de Pestañas */}
             <div className="flex items-center gap-1.5 px-4 sm:px-6 pt-3 pb-1 border-b border-inherit shrink-0 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setActiveSettingsTab('visual')}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
                   activeSettingsTab === 'visual'
                     ? `${currentTheme.lightBg} ${currentTheme.borderClass} border`
                     : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
@@ -1661,7 +2132,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               <button
                 type="button"
                 onClick={() => setActiveSettingsTab('profile')}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
                   activeSettingsTab === 'profile'
                     ? `${currentTheme.lightBg} ${currentTheme.borderClass} border`
                     : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
@@ -1674,7 +2145,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               <button
                 type="button"
                 onClick={() => setActiveSettingsTab('system')}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 cursor-pointer ${
                   activeSettingsTab === 'system'
                     ? `${currentTheme.lightBg} ${currentTheme.borderClass} border`
                     : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
@@ -1685,16 +2156,9 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
               </button>
             </div>
 
-            {/* Contenido de Pestañas con Scroll */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 text-xs">
-
-              {/* ========================================================= */}
-              {/* TAB 1: ASPECTO VISUAL                                     */}
-              {/* ========================================================= */}
               {activeSettingsTab === 'visual' && (
                 <div className="space-y-5">
-
-                  {/* Selector de Color de Acento */}
                   <div className="space-y-2.5">
                     <label className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">
                       Color de Acento y Marca
@@ -1706,8 +2170,8 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                           <button
                             key={th.id}
                             type="button"
-                            onClick={() => setVisualSettings({ ...visualSettings, accentColor: th.id as any })}
-                            className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all text-left ${
+                            onClick={() => setVisualSettings(prev => ({ ...prev, accentColor: th.id }))}
+                            className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all text-left cursor-pointer ${
                               isSelected
                                 ? `${th.borderClass} ${th.lightBg} ring-2 ${th.ringClass} font-semibold`
                                 : darkMode
@@ -1728,7 +2192,6 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     </div>
                   </div>
 
-                  {/* Modo Claro / Oscuro */}
                   <div className="space-y-2.5">
                     <label className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">
                       Modo de Visualización
@@ -1737,7 +2200,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                       <button
                         type="button"
                         onClick={() => setDarkMode(false)}
-                        className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
+                        className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                           !darkMode
                             ? 'border-[#0062D2] bg-blue-50/70 text-[#0062D2] ring-2 ring-[#0062D2]/30 font-semibold'
                             : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:text-slate-200'
@@ -1753,7 +2216,7 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                       <button
                         type="button"
                         onClick={() => setDarkMode(true)}
-                        className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
+                        className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                           darkMode
                             ? 'border-[#0062D2] bg-blue-950/40 text-white ring-2 ring-[#0062D2]/30 font-semibold'
                             : 'border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900'
@@ -1768,22 +2231,21 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     </div>
                   </div>
 
-                  {/* Tamaño de Tipografía */}
                   <div className="space-y-2.5">
                     <label className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">
                       Tamaño de Letra en el Chat
                     </label>
                     <div className="grid grid-cols-3 gap-2">
                       {[
-                        { id: 'sm', label: 'Compacta', desc: '12px' },
-                        { id: 'base', label: 'Estándar', desc: '14px' },
-                        { id: 'lg', label: 'Grande', desc: '16px' },
+                        { id: 'sm' as FontSizeId, label: 'Compacta', desc: '12px' },
+                        { id: 'base' as FontSizeId, label: 'Estándar', desc: '14px' },
+                        { id: 'lg' as FontSizeId, label: 'Grande', desc: '16px' },
                       ].map(opt => (
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => setVisualSettings({ ...visualSettings, fontSize: opt.id as any })}
-                          className={`p-2.5 rounded-xl border text-center transition-all ${
+                          onClick={() => setVisualSettings(prev => ({ ...prev, fontSize: opt.id }))}
+                          className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
                             visualSettings.fontSize === opt.id
                               ? `${currentTheme.lightBg} ${currentTheme.borderClass} ring-1 ${currentTheme.ringClass} font-semibold`
                               : darkMode
@@ -1798,22 +2260,21 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     </div>
                   </div>
 
-                  {/* Estilo de Burbujas de Mensaje */}
                   <div className="space-y-2.5">
                     <label className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">
                       Estilo de Burbuja de Mensajes
                     </label>
                     <div className="grid grid-cols-3 gap-2">
                       {[
-                        { id: 'modern', label: 'Degradado', desc: 'Moderno' },
-                        { id: 'glass', label: 'Cristal', desc: 'Glassmorphism' },
-                        { id: 'minimal', label: 'Plano', desc: 'Minimalista' },
+                        { id: 'modern' as BubbleStyleId, label: 'Degradado', desc: 'Moderno' },
+                        { id: 'glass' as BubbleStyleId, label: 'Cristal', desc: 'Glassmorphism' },
+                        { id: 'minimal' as BubbleStyleId, label: 'Plano', desc: 'Minimalista' },
                       ].map(st => (
                         <button
                           key={st.id}
                           type="button"
-                          onClick={() => setVisualSettings({ ...visualSettings, bubbleStyle: st.id as any })}
-                          className={`p-2.5 rounded-xl border text-center transition-all ${
+                          onClick={() => setVisualSettings(prev => ({ ...prev, bubbleStyle: st.id }))}
+                          className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
                             visualSettings.bubbleStyle === st.id
                               ? `${currentTheme.lightBg} ${currentTheme.borderClass} ring-1 ${currentTheme.ringClass} font-semibold`
                               : darkMode
@@ -1828,29 +2289,53 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     </div>
                   </div>
 
+                  <div
+                    onClick={() => setVisualSettings(prev => ({ ...prev, sendOnEnter: !prev.sendOnEnter }))}
+                    className={`p-3.5 rounded-2xl border flex items-center justify-between cursor-pointer transition-all ${
+                      darkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="pr-3">
+                      <div className="text-xs font-bold">Enviar mensaje con tecla Enter</div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {visualSettings.sendOnEnter
+                          ? 'Enter envía el mensaje y Shift+Enter añade salto de línea.'
+                          : 'Enter añade salto de línea y Ctrl/Cmd+Enter envía.'}
+                      </p>
+                    </div>
+                    <div className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors shrink-0 ${
+                      visualSettings.sendOnEnter ? `${currentTheme.bgClass} justify-end` : 'bg-slate-600 justify-start'
+                    }`}>
+                      <div className="bg-white w-4 h-4 rounded-full shadow-md" />
+                    </div>
+                  </div>
                 </div>
               )}
 
-              {/* ========================================================= */}
-              {/* TAB 2: MI PERFIL & FOTO                                   */}
-              {/* ========================================================= */}
               {activeSettingsTab === 'profile' && (
                 <div className="space-y-5">
+                  <div className={`p-3 rounded-2xl border flex items-center gap-2.5 ${
+                    darkMode ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}>
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <div className="text-[11px]">
+                      Cuenta WordPress verificada: <strong>@{currentUser.username}</strong> ({currentUser.email}) · Rol: <strong>{getRoleDisplayName(currentUser.role)}</strong>
+                    </div>
+                  </div>
 
-                  {/* Subir Foto de Perfil */}
                   <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-center gap-4 ${
                     darkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'
                   }`}>
                     <div className="relative shrink-0">
                       <div className="h-20 w-20 rounded-2xl overflow-hidden border-2 border-slate-300 dark:border-slate-700 shadow-md bg-white dark:bg-slate-950">
                         <img
-                          src={userProfile.avatar || '/images/user-avatar.png'}
+                          src={userProfile.avatar || currentUser.avatar || '/images/user-avatar.png'}
                           alt="Avatar actual"
                           className="h-full w-full object-cover"
                         />
                       </div>
                       <label
-                        className={`absolute -bottom-1.5 -right-1.5 p-1.5 rounded-xl cursor-pointer shadow-lg text-white ${currentTheme.bgClass} ${currentTheme.bgHoverClass} transition-transform hover:scale-105`}
+                        className={`absolute -bottom-1.5 -right-1.5 p-1.5 rounded-xl cursor-pointer shadow-lg text-white ${currentTheme.bgClass} ${currentTheme.bgHoverClass}`}
                         title="Subir nueva foto"
                       >
                         <Camera className="h-3.5 w-3.5" />
@@ -1864,13 +2349,13 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     </div>
 
                     <div className="flex flex-col items-center sm:items-start text-center sm:text-left space-y-1.5">
-                      <span className="font-bold text-xs">Foto del Profesional / Cabina</span>
+                      <span className="font-bold text-xs">Foto de Perfil (sincronizada entre dispositivos)</span>
                       <p className="text-[11px] text-slate-400">
-                        Sube una foto personalizada para los mensajes y la barra lateral (máx. 2MB).
+                        Se optimiza automáticamente para que aparezca igual en tu teléfono y computador.
                       </p>
-                      <div className="flex items-center gap-2 pt-1">
-                        <label className={`cursor-pointer px-3 py-1.5 rounded-xl text-xs font-bold text-white shadow-sm transition-all ${currentTheme.bgClass} ${currentTheme.bgHoverClass}`}>
-                          <span>Cargar desde equipo</span>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <label className={`cursor-pointer px-3 py-1.5 rounded-xl text-xs font-bold text-white shadow-sm ${currentTheme.bgClass} ${currentTheme.bgHoverClass}`}>
+                          <span>Cargar foto</span>
                           <input
                             type="file"
                             accept="image/*"
@@ -1880,26 +2365,19 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                         </label>
                         <button
                           type="button"
-                          onClick={() => {
-                            const updated = { ...userProfile, avatar: '/images/user-avatar.png' }
-                            setUserProfile(updated)
-                            if (typeof window !== 'undefined') { localStorage.setItem('denova_user_profile', JSON.stringify(updated)) }
-                            Toast.notify({ type: 'info', message: 'Avatar restablecido al original.' })
-                          }}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-inherit text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
-                          title="Restablecer"
+                          onClick={() => setUserProfile(prev => ({ ...prev, avatar: currentUser.avatar || '/images/user-avatar.png' }))}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-inherit text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                         >
                           <RotateCcw className="h-3 w-3" />
-                          <span>Original</span>
+                          <span>Avatar de WordPress</span>
                         </button>
                       </div>
                     </div>
                   </div>
 
-                  {/* Galería de Avatares Predefinidos */}
                   <div className="space-y-2">
                     <label className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">
-                      O elige un Avatar Clínico Predeterminado
+                      O elige un Avatar Predeterminado
                     </label>
                     <div className="grid grid-cols-5 gap-2">
                       {PRESET_AVATARS.map((av) => {
@@ -1908,12 +2386,8 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                           <button
                             key={av.id}
                             type="button"
-                            onClick={() => {
-                              const updated = { ...userProfile, avatar: av.src }
-                              setUserProfile(updated)
-                              if (typeof window !== 'undefined') { localStorage.setItem('denova_user_profile', JSON.stringify(updated)) }
-                            }}
-                            className={`flex flex-col items-center gap-1 p-2 rounded-xl border transition-all ${
+                            onClick={() => setUserProfile(prev => ({ ...prev, avatar: av.src }))}
+                            className={`flex flex-col items-center gap-1 p-2 rounded-xl border transition-all cursor-pointer ${
                               isSelected
                                 ? `${currentTheme.borderClass} ${currentTheme.lightBg} ring-2 ${currentTheme.ringClass}`
                                 : darkMode
@@ -1931,62 +2405,60 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                     </div>
                   </div>
 
-                  {/* Campos de Nombre y Cargo */}
                   <div className="space-y-3 pt-2 border-t border-inherit">
                     <div className="space-y-1">
-                      <label className="font-semibold text-slate-400">Nombre del Profesional / Centro</label>
+                      <label className="font-semibold text-slate-400">Nombre visible</label>
                       <input
                         type="text"
                         value={userProfile.name}
-                        onChange={e => setUserProfile({ ...userProfile, name: e.target.value })}
-                        placeholder="Ej: Dra. Valentina Gómez"
+                        onChange={e => setUserProfile(prev => ({ ...prev, name: e.target.value }))}
                         className="w-full px-3 py-2 rounded-xl border outline-none bg-transparent"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label className="font-semibold text-slate-400">Especialidad / Título</label>
+                      <label className="font-semibold text-slate-400">Cargo o especialidad</label>
                       <input
                         type="text"
                         value={userProfile.role}
-                        onChange={e => setUserProfile({ ...userProfile, role: e.target.value })}
-                        placeholder="Ej: Especialista en Cosmiatría & Dermocosmética"
+                        onChange={e => setUserProfile(prev => ({ ...prev, role: e.target.value }))}
                         className="w-full px-3 py-2 rounded-xl border outline-none bg-transparent"
                       />
                     </div>
                   </div>
-
                 </div>
               )}
 
-              {/* ========================================================= */}
-              {/* TAB 3: SISTEMA & VOZ                                      */}
-              {/* ========================================================= */}
               {activeSettingsTab === 'system' && (
                 <div className="space-y-4">
                   <div className="space-y-1">
-                    <label className="font-semibold text-slate-400">Nombre de la Clínica (Vademécum)</label>
+                    <label className="font-semibold text-slate-400">Nombre de la Clínica / Departamento</label>
                     <input
                       type="text"
                       value={config.clinicName}
-                      onChange={e => setConfig({ ...config, clinicName: e.target.value })}
+                      onChange={e => setConfig(prev => ({ ...prev, clinicName: e.target.value }))}
                       className="w-full px-3 py-2 rounded-xl border outline-none bg-transparent"
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-400">Velocidad de Voz Asistente Amyet (TTS)</label>
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <input
-                        type="range"
-                        min="0.8"
-                        max="1.4"
-                        step="0.1"
-                        value={config.speechRate}
-                        onChange={e => setConfig({ ...config, speechRate: parseFloat(e.target.value) })}
-                        className={`w-full accent-[${currentTheme.color}]`}
-                      />
-                      <span className={`ml-3 font-mono font-bold ${currentTheme.accentClass}`}>{config.speechRate}x</span>
+                      <label className="font-semibold text-slate-400">Velocidad de Voz (TTS)</label>
+                      <span className={`font-mono font-bold ${currentTheme.accentClass}`}>{config.speechRate.toFixed(1)}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.8"
+                      max="1.6"
+                      step="0.1"
+                      value={config.speechRate}
+                      onChange={e => setConfig(prev => ({ ...prev, speechRate: parseFloat(e.target.value) }))}
+                      className="w-full cursor-pointer"
+                    />
+                    <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                      <span>0.8x Pausado</span>
+                      <span>1.0x Normal</span>
+                      <span>1.6x Rápido</span>
                     </div>
                   </div>
 
@@ -2005,28 +2477,27 @@ export default function AmyetChatApp({ params }: IMainProps = {}) {
                   </div>
                 </div>
               )}
-
             </div>
 
-            {/* Pie de Modal con Botón Guardar */}
             <div className="flex items-center justify-between p-4 sm:px-6 border-t border-inherit shrink-0 bg-slate-50/50 dark:bg-slate-900/30">
               <button
                 type="button"
                 onClick={() => setShowSettings(false)}
-                className="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
               >
                 Cerrar
               </button>
 
               <button
                 type="button"
+                disabled={savingPreferences}
                 onClick={handleSavePreferences}
-                className={`px-5 py-2 rounded-xl text-white text-xs font-bold shadow-md transition-all ${currentTheme.bgClass} ${currentTheme.bgHoverClass} ${currentTheme.shadowClass}`}
+                className={`px-5 py-2 rounded-xl text-white text-xs font-bold shadow-md transition-all cursor-pointer disabled:opacity-60 flex items-center gap-2 ${currentTheme.bgClass} ${currentTheme.bgHoverClass} ${currentTheme.shadowClass}`}
               >
-                Guardar y Aplicar
+                {savingPreferences && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Guardar y Aplicar</span>
               </button>
             </div>
-
           </div>
         </div>
       )}

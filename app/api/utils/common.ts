@@ -1,24 +1,40 @@
+import 'server-only'
 import type { NextRequest } from 'next/server'
+import { NextResponse } from 'next/server'
 import { ChatClient } from 'dify-client'
-import { v4 } from 'uuid'
-import { API_KEY, API_URL, APP_ID, APP_INFO } from '@/config'
+import { API_KEY, API_URL, APP_ID } from '@/config'
+import type { AuthenticatedUser } from '@/config/auth'
+import { getSessionFromRequest } from '@/app/api/utils/session'
 
-const userPrefix = `user_${APP_ID}:`
+const userPrefix = `user_${APP_ID || 'denova'}:`
 
-export const getInfo = (request: NextRequest) => {
-  const sessionId = request.cookies.get('session_id')?.value || v4()
-  const user = userPrefix + sessionId
-  return {
-    sessionId,
-    user,
-  }
+export interface AuthenticatedContext {
+  sessionId: string
+  user: string
+  wpUser: AuthenticatedUser
 }
 
-export const setSession = (sessionId: string) => {
-  if (APP_INFO.disable_session_same_site)
-  { return { 'Set-Cookie': `session_id=${sessionId}; SameSite=None; Secure` } }
+export function requireAuth(request: NextRequest): { ctx: AuthenticatedContext | null, unauthorizedResponse: NextResponse | null } {
+  const wpUser = getSessionFromRequest(request)
+  if (!wpUser) {
+    return {
+      ctx: null,
+      unauthorizedResponse: NextResponse.json(
+        { error: 'unauthorized', message: 'Debes iniciar sesión con tu cuenta de WordPress.' },
+        { status: 401 },
+      ),
+    }
+  }
 
-  return { 'Set-Cookie': `session_id=${sessionId}` }
+  const sessionId = `wp_${wpUser.id}`
+  return {
+    ctx: {
+      sessionId,
+      user: `${userPrefix}${sessionId}`,
+      wpUser,
+    },
+    unauthorizedResponse: null,
+  }
 }
 
 export const client = new ChatClient(API_KEY, API_URL || undefined)

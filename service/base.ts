@@ -286,8 +286,8 @@ const baseFetch = (url: string, fetchOptions: any, { needAllResponseContent }: I
               const bodyJson = res.json()
               switch (res.status) {
                 case 401: {
-                  Toast.notify({ type: 'error', message: 'Invalid token' })
-                  return
+                  Toast.notify({ type: 'error', message: 'Sesión expirada. Inicia sesión nuevamente.' })
+                  return Promise.reject(resClone)
                 }
                 default:
                   // eslint-disable-next-line no-new

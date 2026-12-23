@@ -45,10 +45,9 @@ export const fetchConversations = async () => {
 }
 
 export const fetchChatList = async (conversationId: string) => {
-  return get('messages', { params: { conversation_id: conversationId, limit: 20, last_id: '' } })
+  return get('messages', { params: { conversation_id: conversationId, limit: 100, last_id: '' } })
 }
 
-// init value. wait for server update
 export const fetchAppParams = async () => {
   return get('parameters')
 }
@@ -59,6 +58,10 @@ export const updateFeedback = async ({ url, body }: { url: string, body: Feedbac
 
 export const generationConversationName = async (id: string) => {
   return post(`conversations/${id}/name`, { body: { auto_generate: true } })
+}
+
+export const renameConversation = async (id: string, name: string) => {
+  return post(`conversations/${id}/name`, { body: { name, auto_generate: false } })
 }
 
 export const delConversation = async (id: string) => {

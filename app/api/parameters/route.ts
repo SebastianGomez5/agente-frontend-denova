@@ -1,16 +1,16 @@
 import type { NextRequest } from 'next/server'
 import { NextResponse } from 'next/server'
-import { client, getInfo, setSession } from '@/app/api/utils/common'
+import { client, requireAuth } from '@/app/api/utils/common'
 
 export async function GET(request: NextRequest) {
-  const { sessionId, user } = getInfo(request)
+  const { ctx, unauthorizedResponse } = requireAuth(request)
+  if (unauthorizedResponse || !ctx) { return unauthorizedResponse! }
+
   try {
-    const { data } = await client.getApplicationParameters(user)
-    return NextResponse.json(data as object, {
-      headers: setSession(sessionId),
-    })
+    const { data } = await client.getApplicationParameters(ctx.user)
+    return NextResponse.json(data as object)
   }
-  catch (error) {
-    return NextResponse.json([])
+  catch {
+    return NextResponse.json({})
   }
 }

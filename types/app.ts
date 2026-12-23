@@ -88,6 +88,7 @@ export interface IChatItem {
   log?: { role: string, text: string }[]
   agent_thoughts?: ThoughtItem[]
   message_files?: VisionFile[]
+  created_at?: number
 }
 
 export type ChatItem = IChatItem & {
@@ -104,6 +105,8 @@ export interface ConversationItem {
   inputs: Record<string, any> | null
   introduction: string
   suggested_questions?: string[]
+  created_at?: number
+  updated_at?: number
 }
 
 export interface AppInfo {
@@ -152,6 +155,9 @@ export interface VisionFile {
   url: string
   upload_file_id: string
   belongs_to?: string
+  name?: string
+  size?: number
+  mime_type?: string
 }
 
 export enum BlockEnum {
