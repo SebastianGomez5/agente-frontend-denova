@@ -1,5 +1,16 @@
+export function stripReasoningContent(text: string): string {
+  if (!text) { return '' }
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .replace(/<!--\s*dify-deepseek-reasoning\s*-->[\s\S]*?(?=\n\n|$)/gi, '')
+    .replace(/<!--\s*dify-[a-z0-9_-]*reasoning[a-z0-9_-]*\s*-->/gi, '')
+    .trim()
+}
+
 export function removeDuplicateResponse(text: string): string {
-  const trimmed = text.trim()
+  const cleaned = stripReasoningContent(text)
+  const trimmed = cleaned.trim()
   if (trimmed.length > 20) {
     const half = Math.floor(trimmed.length / 2)
     const firstHalf = trimmed.slice(0, half).trim()
@@ -8,7 +19,7 @@ export function removeDuplicateResponse(text: string): string {
       return firstHalf
     }
   }
-  return text
+  return cleaned
 }
 
 export function cleanTextForSpeech(text: string): string {

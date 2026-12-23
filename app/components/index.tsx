@@ -18,7 +18,6 @@ import {
   X,
   ChevronDown,
   FileText,
-  Sliders,
   RefreshCw,
   Headphones,
   Package,
@@ -40,6 +39,7 @@ import {
   Loader2,
   Download,
   ShieldCheck,
+  Menu,
 } from 'lucide-react'
 import produce, { setAutoFreeze } from 'immer'
 import { useGetState } from 'ahooks'
@@ -1280,8 +1280,9 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
           setCurrConversationId(tempNewConversationId, APP_ID, false)
         }
 
-        const finalText = responseItem.content || responseItem.agent_thoughts?.[responseItem.agent_thoughts.length - 1]?.thought || ''
-        if (!hasError) {
+        const rawFinal = responseItem.content || ''
+        const finalText = removeDuplicateResponse(rawFinal)
+        if (!hasError && finalText) {
           voiceCallbacks?.onComplete?.(finalText)
         }
       },
@@ -1335,7 +1336,7 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
   }
 
   return (
-    <div className={`flex h-screen w-full select-text overflow-hidden font-sans transition-colors duration-300 relative ${
+    <div className={`fixed inset-0 flex h-[100dvh] w-full select-text overflow-hidden font-sans transition-colors duration-300 ${
       darkMode ? 'dark bg-[#070C16] text-slate-100' : 'bg-[#F4F7FC] text-slate-900'
     }`}>
 
@@ -1348,12 +1349,12 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
 
       {/* SIDEBAR */}
       <aside className={`
-        fixed md:relative inset-y-0 left-0 z-50 flex flex-col border-r transition-all duration-300 ease-in-out select-none
+        fixed md:relative inset-y-0 left-0 z-50 flex flex-col h-full border-r transition-all duration-300 ease-in-out select-none
         ${sidebarOpen
-      ? 'w-72 sm:w-80 translate-x-0'
+      ? 'w-[82vw] max-w-80 md:w-80 translate-x-0'
       : '-translate-x-full md:translate-x-0 md:w-0 md:border-r-0 md:overflow-hidden'
     }
-        ${darkMode ? 'border-slate-800/80 bg-[#0B1325]/95' : 'border-[#E1E8F5] bg-white'}
+        ${darkMode ? 'border-slate-800/80 bg-[#0B1325]/98' : 'border-[#E1E8F5] bg-white'}
         shadow-2xl md:shadow-none
       `}>
 
@@ -1516,7 +1517,7 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
         </div>
 
         {/* Footer del Sidebar: Usuario WordPress + Personalización + Cerrar Sesión */}
-        <div className={`p-3 sm:p-3.5 border-t border-inherit flex items-center justify-between gap-2 ${
+        <div className={`p-3 sm:p-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-inherit flex items-center justify-between gap-2 shrink-0 ${
           darkMode ? 'bg-[#080E1C]' : 'bg-[#F8FAFC]'
         }`}>
           <button
@@ -1590,18 +1591,20 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
         )}
 
         {/* Header */}
-        <header className={`flex h-14 sm:h-16 items-center justify-between px-3 sm:px-6 border-b z-10 backdrop-blur-md transition-colors select-none ${
-          darkMode ? 'border-slate-800/80 bg-[#070C16]/85' : 'border-[#E1E8F5] bg-white/90'
+        <header className={`flex h-14 sm:h-16 shrink-0 items-center justify-between px-3 sm:px-6 border-b z-20 backdrop-blur-md transition-colors select-none ${
+          darkMode ? 'border-slate-800/80 bg-[#070C16]/90' : 'border-[#E1E8F5] bg-white/95'
         }`}>
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
+              type="button"
               onClick={() => setSidebarOpen(!sidebarOpen)}
               className={`p-2 rounded-xl border transition-colors shrink-0 cursor-pointer ${
-                darkMode ? 'border-slate-800 hover:bg-slate-800 text-slate-400' : 'border-slate-200 hover:bg-slate-100 text-slate-600'
+                darkMode ? 'border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200' : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
               }`}
-              title="Menú lateral"
+              title="Historial de chats y perfil"
+              aria-label="Abrir historial de chats y perfil"
             >
-              <Sliders className="h-4 w-4" />
+              <Menu className="h-4 w-4" />
             </button>
 
             <div className="flex items-center gap-2 min-w-0">
@@ -1638,11 +1641,15 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
         </header>
 
         {/* FEED DE MENSAJES */}
-        <div className="flex-1 overflow-y-auto px-3 sm:px-6 md:px-12 py-4 sm:py-6 space-y-4 sm:space-y-6 select-text">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 md:px-12 py-4 sm:py-6 space-y-4 sm:space-y-6 select-text">
           {chatList.map((msg, index) => {
             const isUser = !msg.isAnswer
+            const isLastMessage = index === chatList.length - 1
             const isSpeaking = isSpeakingMessageId === msg.id
-            const lastThought = msg.agent_thoughts?.[msg.agent_thoughts.length - 1]?.thought
+            const cleanAnswerContent = !isUser ? removeDuplicateResponse(msg.content || '') : msg.content
+            const activeTool = !isUser && isResponding && isLastMessage
+              ? (msg.agent_thoughts || []).slice().reverse().find(t => Boolean(t.tool))?.tool
+              : undefined
             const fontSizeClass = visualSettings.fontSize === 'sm' ? 'text-xs' : visualSettings.fontSize === 'lg' ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
 
             const msgImages = (msg.message_files || [])
@@ -1662,12 +1669,13 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
 
                 <div className="flex flex-col space-y-2 max-w-[88%] sm:max-w-[80%]">
 
-                  {lastThought && lastThought.trim() && lastThought.trim() !== msg.content?.trim() && (
-                    <div className={`text-[11px] font-mono px-3 py-1.5 rounded-lg border flex items-center gap-2 select-text ${
-                      darkMode ? 'bg-slate-900/90 border-slate-800 text-slate-400' : 'bg-blue-50/60 border-blue-100 text-[#0052B4]'
+                  {/* Indicador limpio y breve solo mientras el agente está trabajando (sin exponer razonamiento interno) */}
+                  {!isUser && isResponding && isLastMessage && !cleanAnswerContent && (
+                    <div className={`text-[11px] font-medium px-3 py-1.5 rounded-xl border inline-flex items-center gap-2 self-start select-none ${
+                      darkMode ? 'bg-slate-900/90 border-slate-800 text-slate-300' : 'bg-blue-50/70 border-blue-100 text-[#0052B4]'
                     }`}>
-                      <Activity className={`h-3.5 w-3.5 ${currentTheme.accentClass} animate-pulse shrink-0`} />
-                      <span className="select-text">{lastThought}</span>
+                      <Loader2 className={`h-3.5 w-3.5 ${currentTheme.accentClass} animate-spin shrink-0`} />
+                      <span>{activeTool ? 'Consultando datos conectados...' : 'Amyet está analizando tu consulta...'}</span>
                     </div>
                   )}
 
@@ -1736,16 +1744,16 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
                           {msg.content}
                         </div>
                       )
-                      : msg.content
+                      : cleanAnswerContent
                         ? (
                           <div className="select-text">
-                            <Markdown content={removeDuplicateResponse(msg.content)} />
+                            <Markdown content={cleanAnswerContent} />
                           </div>
                         )
                         : (
                           <div className="flex items-center gap-2 py-1">
                             <RefreshCw className={`h-3.5 w-3.5 animate-spin ${currentTheme.accentClass}`} />
-                            <span className="text-xs text-slate-400">Analizando formulaciones y generando respuesta clínica...</span>
+                            <span className="text-xs text-slate-400">Generando respuesta...</span>
                           </div>
                         )}
 
@@ -1771,11 +1779,11 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
                     darkMode ? 'text-slate-500' : 'text-slate-400'
                   } ${isUser ? 'justify-end' : 'justify-start'}`}>
                     <span>{formatMessageTime(msg.created_at)}</span>
-                    {!isUser && msg.content && (
+                    {!isUser && cleanAnswerContent && (
                       <>
                         <span>•</span>
                         <button
-                          onClick={() => speakText(msg.content, msg.id)}
+                          onClick={() => speakText(cleanAnswerContent, msg.id)}
                           className={`flex items-center gap-1 transition-colors cursor-pointer ${
                             isSpeaking ? `${currentTheme.accentClass} font-bold` : 'hover:text-blue-500'
                           }`}
@@ -1785,7 +1793,7 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
                         </button>
                         <span>•</span>
                         <button
-                          onClick={() => handleCopy(msg.content, msg.id)}
+                          onClick={() => handleCopy(cleanAnswerContent, msg.id)}
                           className="hover:text-emerald-500 flex items-center gap-1 transition-colors cursor-pointer"
                         >
                           {copiedId === msg.id ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -1813,7 +1821,7 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
         </div>
 
         {/* INPUT DOCK */}
-        <div className="p-2 sm:p-4 md:px-12 md:pb-6 z-10">
+        <div className="p-2 sm:p-4 md:px-12 md:pb-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] z-10 shrink-0">
           <div className={`relative max-w-4xl mx-auto rounded-2xl border shadow-xl backdrop-blur-xl transition-all ${
             darkMode
               ? 'bg-[#0C1425]/90 border-slate-800 focus-within:border-[#0062D2] shadow-black/40'
@@ -1886,6 +1894,18 @@ export default function AmyetChatApp({ params: _params }: IMainProps = {}) {
 
               <div className="flex items-center justify-between pt-2 border-t border-inherit">
                 <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarOpen(true)}
+                    className={`md:hidden p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                      darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-blue-50/70 border-blue-200 text-[#0062D2]'
+                    }`}
+                    title="Ver historial de chats"
+                    aria-label="Ver historial de chats"
+                  >
+                    <Menu className="h-4 w-4" />
+                  </button>
+
                   <label className={`cursor-pointer p-2 rounded-xl transition-colors ${
                     darkMode ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-blue-50 text-slate-600'
                   }`} title="Adjuntar imagen o documento">
